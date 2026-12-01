@@ -167,6 +167,41 @@ pipeline {
             }
         }
 
+        // EU EKS runs the same images as ECS (ISS-297942). Before the ECS deploy so a slow or failed
+        // ECS rollout cannot skip it. One gitops PR per service, one after another: each auto-merges
+        // into shipsy-deployments main, and five merging in parallel would race each other.
+        // plane-celery and plane-celery-beat run the API image, as their ECS task definitions do. They stay
+        // at replicas 0 on EKS while ECS runs them (a second beat enqueues every periodic task twice), but
+        // their manifests must still track the current build so the cutover starts the image ECS was running.
+        stage("ArgoCD commit") {
+            steps {
+                script {
+                    // "Restart from Stage" skips the stage that sets the image names: never commit an empty/"null" image.
+                    def ecrHost = "989674740158.dkr.ecr.${awsRegion}.amazonaws.com"
+                    def eksImages = [
+                        "plane-frontend"    : webImageName,
+                        "plane-admin-panel" : adminImageName,
+                        "plane-apiserver"   : apiImageName,
+                        "plane-celery"      : apiImageName,
+                        "plane-celery-beat" : apiImageName,
+                    ]
+                    // Plain for loops, not .each closures: CPS-safe around pipeline steps.
+                    for (String app : eksImages.keySet()) {
+                        def image = eksImages[app]
+                        if (!image || image == "null") { error("${app} image name is empty: restarting from this stage is not supported, run the whole pipeline") }
+                    }
+                    for (String app : eksImages.keySet()) {
+                        argocdCommit(
+                            dockerImageUri: "${ecrHost}/${eksImages[app]}".toString(),
+                            deploymentYamlPath: "accounts/shipsy-eu/${app}/deployment.yaml",
+                            credentialsId: "shipsy-tech-user",
+                            autoMerge: true
+                        )
+                    }
+                }
+            }
+        }
+
         // Deploys stay parallel: they're independent ECS API calls (no docker login), and
         // celery/beat must roll out alongside the API image they share.
         stage("Deploy Plane") {
