@@ -30,8 +30,9 @@ RUN apk add --no-cache --virtual .build-deps \
     && pip install -r requirements.txt --compile --no-cache-dir \
     && apk del .build-deps
 
-# Install Flower for Celery Monitoring
-RUN pip install flower
+# Install Flower for Celery Monitoring. Pinned: an unpinned install picks up new
+# defaults on every rebuild (see the Flower flags on CMD below).
+RUN pip install --no-cache-dir flower==2.2.0
 
 ENV FLOWER_UNAUTHENTICATED_API=true
 
@@ -64,13 +65,18 @@ RUN if [ "${ENV_TYPE}" = "apiserver" ]; then \
     python manage.py migrate --noinput; \
     fi
 
+# Flower runs beside the worker/beat only to serve the health probes (/flower/api/workers).
+# Its defaults (enable_events=True, max_tasks=100000) make every worker emit an event per task
+# and keep up to 100k tasks, with their args, in memory: 542MB of a 1Gi pod on EU EKS
+# (ISS-298795, INC 21332). --max_tasks bounds that state even if another Flower on the same
+# broker turns events on; --enable_events=False stops this one from turning them on.
 CMD if [ "${ENV_TYPE}" = "apiserver" ]; then \
     gunicorn -w 2 -k uvicorn.workers.UvicornWorker plane.asgi:application --bind 0.0.0.0:8000 --max-requests 1200 --max-requests-jitter 1000 --access-logfile -; \
     elif [ "${ENV_TYPE}" = "celery" ]; then \
-    celery -A plane flower --port=5555 --address=0.0.0.0 --url_prefix=flower & \
+    celery -A plane flower --port=5555 --address=0.0.0.0 --url_prefix=flower --max_tasks=1000 --enable_events=False & \
     celery -A plane worker -l info; \
     elif [ "${ENV_TYPE}" = "celery-beat" ]; then \
-    (celery -A plane flower --port=5555 --address=0.0.0.0 --url-prefix=flower &) && celery -A plane beat -l info; \
+    (celery -A plane flower --port=5555 --address=0.0.0.0 --url-prefix=flower --max_tasks=1000 --enable_events=False &) && celery -A plane beat -l info; \
     else \
     echo "Unknown ENV_TYPE: ${ENV_TYPE}"; \
     exit 1; \
