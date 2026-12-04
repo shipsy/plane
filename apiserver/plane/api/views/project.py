@@ -142,9 +142,14 @@ class ProjectAPIEndpoint(BaseAPIView):
         return (
             Project.objects.filter(workspace__slug=self.kwargs.get("slug"))
             .filter(
+                # Subquery, not a join: a join OR-ed with network=2 returns
+                # each public project once per member (INC 21474).
                 Q(
-                    project_projectmember__member=self.request.user,
-                    project_projectmember__is_active=True,
+                    id__in=ProjectMember.objects.filter(
+                        member=self.request.user,
+                        workspace__slug=self.kwargs.get("slug"),
+                        is_active=True,
+                    ).values("project_id")
                 )
                 | Q(network=2)
             )
