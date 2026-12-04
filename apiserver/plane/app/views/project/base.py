@@ -148,6 +148,17 @@ class ProjectViewSet(BaseViewSet):
             .distinct()
         )
 
+    def _member_project_ids(self, slug):
+        # Filter by a subquery, never by joining project_members: OR-ing a
+        # join with network=2 returns each public project once per member,
+        # and the correlated annotations + DISTINCT then run on every copy
+        # (INC 21474, heineken-br1).
+        return ProjectMember.objects.filter(
+            member=self.request.user,
+            workspace__slug=slug,
+            is_active=True,
+        ).values("project_id")
+
     @allow_permission(
         allowed_roles=[ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST],
         level="WORKSPACE",
@@ -166,8 +177,7 @@ class ProjectViewSet(BaseViewSet):
             role=5,
         ).exists():
             projects = projects.filter(
-                project_projectmember__member=self.request.user,
-                project_projectmember__is_active=True,
+                id__in=self._member_project_ids(slug)
             )
 
         if WorkspaceMember.objects.filter(
@@ -177,11 +187,7 @@ class ProjectViewSet(BaseViewSet):
             role=15,
         ).exists():
             projects = projects.filter(
-                Q(
-                    project_projectmember__member=self.request.user,
-                    project_projectmember__is_active=True,
-                )
-                | Q(network=2)
+                Q(id__in=self._member_project_ids(slug)) | Q(network=2)
             )
 
         if request.GET.get("per_page", False) and request.GET.get(
