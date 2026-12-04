@@ -403,6 +403,11 @@ ADMIN_BASE_URL = os.environ.get("ADMIN_BASE_URL", None)
 SPACE_BASE_URL = os.environ.get("SPACE_BASE_URL", None)
 APP_BASE_URL = os.environ.get("APP_BASE_URL")
 STATIC_API_TOKEN = os.environ.get("STATIC_API_TOKEN")
+# Default rate for each signed-in user of the web app API, e.g. "600/minute".
+# Unset: only users with a rate set by the `user_throttle` command are limited.
+USER_THROTTLE_RATE = os.environ.get("USER_THROTTLE_RATE") or None
+# Same, counting only writes (POST, PUT, PATCH, DELETE), e.g. "60/minute".
+USER_WRITE_THROTTLE_RATE = os.environ.get("USER_WRITE_THROTTLE_RATE") or None
 HARD_DELETE_AFTER_DAYS = int(os.environ.get("HARD_DELETE_AFTER_DAYS", 60))
 
 # Instance Changelog URL
