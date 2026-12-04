@@ -21,6 +21,10 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 # Module imports
+from plane.app.rate_limit import (
+    PerUserRateThrottle,
+    PerUserWriteRateThrottle,
+)
 from plane.authentication.session import BaseSessionAuthentication
 from plane.utils.exception_logger import log_exception
 from plane.utils.paginator import BasePaginator
@@ -54,6 +58,11 @@ class BaseViewSet(TimezoneMixin, ModelViewSet, BasePaginator):
 
     authentication_classes = [
         BaseSessionAuthentication,
+    ]
+
+    throttle_classes = [
+        PerUserRateThrottle,
+        PerUserWriteRateThrottle,
     ]
 
     filterset_fields = []
@@ -175,6 +184,11 @@ class BaseAPIView(TimezoneMixin, APIView, BasePaginator):
 
     authentication_classes = [
         BaseSessionAuthentication,
+    ]
+
+    throttle_classes = [
+        PerUserRateThrottle,
+        PerUserWriteRateThrottle,
     ]
 
     filterset_fields = []
