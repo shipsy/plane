@@ -8,7 +8,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 # Module imports
 from plane.db.models import APIToken
-from django.conf import settings
+from plane.utils.service_auth import is_static_api_token
 from django.contrib.auth import get_user_model
 
 class APIKeyAuthentication(authentication.BaseAuthentication):
@@ -27,7 +27,7 @@ class APIKeyAuthentication(authentication.BaseAuthentication):
     def validate_api_token(self, token, assume_role_value=None):
         # Check if the token matches the static token from settings
         User = get_user_model()
-        if token == settings.STATIC_API_TOKEN:
+        if is_static_api_token(token):
             if assume_role_value:
                 user = User.objects.filter(username=assume_role_value).first()
             else:

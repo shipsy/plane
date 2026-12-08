@@ -4,6 +4,13 @@ import os
 
 from .common import *  # noqa
 
+from django.core.exceptions import ImproperlyConfigured
+
+# Without it every process would sign sessions and encrypt instance settings
+# with its own random key: users logged out across pods, settings unreadable.
+if not os.environ.get("SECRET_KEY"):
+    raise ImproperlyConfigured("SECRET_KEY must be set in production")
+
 # SECURITY WARNING: don't run with debug turned on in production!
 # Django debug pages (stack traces, URL listings) are never served here; the
 # DEBUG env var only raises the log verbosity
