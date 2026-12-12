@@ -239,6 +239,8 @@ pipeline {
                         argocdCommit(
                             dockerImageUri: "${ecrHost}/${eksImages[app]}".toString(),
                             deploymentYamlPath: "accounts/shipsy-syd/${app}/deployment.yaml",
+                            // Not the first image: line, which is the render-config init container.
+                            containerName: app,
                             credentialsId: "shipsy-tech-user",
                             autoMerge: true
                         )
