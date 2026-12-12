@@ -1,28 +1,15 @@
 @Library('jenkins-library@master') _
 
-// define vault configuration
-def configuration = [
-    engineVersion: 2,
-    timeout: 60,
-    vaultCredentialId: 'jenkins-app-role',
-    vaultUrl: 'https://vault.secrets.shipsy.in'
-]
+// Sydney runs on EKS only (shipsy-deployments accounts/shipsy-syd/plane-*); the five ECS services are at desired 0
+// and are no longer deployed. Config: no Vault. The apiserver, celery and celery-beat pods' render-config init
+// container renders file.env from Secrets Manager and mounts it over /code/plane/file.env, so the API image only gets
+// a placeholder here (apiserver/Dockerfile.api is shared with the other regions and still COPYs ENV_FILE_PATH).
 
 // Project Level Configurations
 def repository = "plane"
 def projectEnv = "prod"
 
-// Config Based configurations
-def vaultConfigFilesMap = [
-    "CONFIG" : "config.json",
-]
 def configStoragePath = "config-files"
-
-// Validation Level Configurations
-List<String> configFilesList = []
-vaultConfigFilesMap.each { envVariable, configFileName ->
-    configFilesList.add("${configStoragePath}/${configFileName}")
-}
 
 // Docker Based Configurations
 def awsRegion = "ap-southeast-2"
@@ -33,8 +20,7 @@ def dockerBuildLevelArguments = [
 // Image names = syd ECR repo names (one image per repo).
 // The apiserver code image is pushed to 3 repos (apiserver, celery, beat)
 // because on syd each of those services deploys from its own repo.
-// Tags are "prod-<sha><cfgver>" (generateDockerImageName) — unique per build so
-// updateTaskDefinition always registers a new revision.
+// Tags are "prod-<sha><cfgver>" (generateDockerImageName) — unique per build.
 def credentialsId = "ext_jenkins_login_user_vault"
 def webImageNamePrefix    = "prod-plane-frontend-syd-ecr"
 def adminImageNamePrefix  = "prod-plane-admin-panel-syd-ecr"
@@ -47,54 +33,17 @@ def apiImageName
 def celeryImageName
 def beatImageName
 
-// ECS Based Configurations
-def clusterName = "logistics-applications-cluster-syd"
-
-def apiServiceName        = "prod-plane-apiserver-syd-service"
-def celeryServiceName     = "plane-apiserver-celery-syd-service"
-def cbeatServiceName      = "prod-plane-celery-beat-syd-service"
-def frontEndServiceName   = "prod-plane-frontend-syd-service"
-def adminPanelServiceName = "prod-plane-admin-panel-syd-service"
-
-def apiTaskDefinitionName    = "prod-plane-apiserver-syd-td"
-def celeryTaskDefinitionName = "plane-apiserver-celery-syd-td"
-def cbeatTaskDefinitionName  = "prod-plane-celery-beat-syd-td"
-def webTaskDefinitionName    = "prod-plane-frontend-syd-td"
-def adminTaskDefinitionName  = "prod-plane-admin-panel-syd-td"
-
-def apiCurrentTaskRevision
-def celeryCurrentTaskRevision
-def cbeatCurrentTaskRevision
-def webCurrentTaskRevision
-def adminCurrentTaskRevision
-
 pipeline {
     agent { label 'jenkins-sydney-node' }
 
     stages {
-        stage ("Generate configs from vault") {
+        stage ("Write placeholder config") {
             steps {
-                // define vault secret path and env var
-                script {
-                    def secret = [
-                        [
-                        path: "${repository}/${projectEnv}",
-                        secretValues: [
-                                [envVar: 'CONFIG', vaultKey: 'config.syd.json']
-                            ]
-                        ]
-                    ]
-                    withVault(configuration: configuration, vaultSecrets: secret) {
-                        sh """
-                            set +x
-                            mkdir -p apiserver/${configStoragePath}
-                            echo "\${CONFIG}" > apiserver/${configStoragePath}/.env
-                        """
-                        sh "ls -l apiserver/${configStoragePath}/.env"
-                    }
-                }
+                // Overridden at run time by the rendered file.env.
+                writeFile file: "apiserver/${configStoragePath}/.env", text: "# placeholder: the pod mounts the rendered file.env\n"
             }
         }
+
         stage ("Create Docker Image Names") {
             steps {
                 script {
@@ -104,8 +53,8 @@ pipeline {
                         repository : repository,
                         projectEnv : projectEnv
                     ).toString()
-                    // All five images share one code checkout + one vault config,
-                    // so reuse the web image's tag instead of five vault logins.
+                    // All five images share one code checkout, so reuse the web image's tag
+                    // instead of five vault logins.
                     def uniqueTag = webImageName.split(':')[1]
                     adminImageName  = "${adminImageNamePrefix}:${uniqueTag}".toString()
                     apiImageName    = "${apiImageNamePrefix}:${uniqueTag}".toString()
@@ -212,12 +161,8 @@ pipeline {
             }
         }
 
-        // Sydney EKS runs the same images as ECS (ISS-297449). Before the ECS deploy so a slow or failed
-        // ECS rollout cannot skip it. One gitops PR per service, one after another: each auto-merges
-        // into shipsy-deployments main, and five merging in parallel would race each other.
-        // plane-celery and plane-celery-beat stay at replicas 0 on EKS while ECS runs them (a second beat
-        // enqueues every periodic task twice), but their manifests must still track the current build so the
-        // cutover starts the image ECS was running.
+        // One gitops PR per service, one after another: each auto-merges into shipsy-deployments main, and
+        // five merging in parallel would race each other.
         stage ("ArgoCD commit") {
             steps {
                 script {
@@ -244,103 +189,6 @@ pipeline {
                             credentialsId: "shipsy-tech-user",
                             autoMerge: true
                         )
-                    }
-                }
-            }
-        }
-
-        stage("Deploy Plane") {
-            parallel {
-                stage("Deploy Frontend") {
-                    steps {
-                        script {
-                            webCurrentTaskRevision = updateTaskDefinition (
-                                taskDefinitionName : webTaskDefinitionName,
-                                dockerImageName : webImageName,
-                                awsRegion : awsRegion
-                            )
-                            updateServiceOnECS (
-                                ecsClusterName : clusterName,
-                                ecsServiceName : frontEndServiceName,
-                                taskDefinitionName : webTaskDefinitionName,
-                                currentTaskRevision : webCurrentTaskRevision,
-                                awsRegion : awsRegion
-                            )
-                        }
-                    }
-                }
-
-                stage("Deploy Admin") {
-                    steps {
-                        script {
-                            adminCurrentTaskRevision = updateTaskDefinition (
-                                taskDefinitionName : adminTaskDefinitionName,
-                                dockerImageName : adminImageName,
-                                awsRegion : awsRegion
-                            )
-                            updateServiceOnECS (
-                                ecsClusterName : clusterName,
-                                ecsServiceName : adminPanelServiceName,
-                                taskDefinitionName : adminTaskDefinitionName,
-                                currentTaskRevision : adminCurrentTaskRevision,
-                                awsRegion : awsRegion
-                            )
-                        }
-                    }
-                }
-
-                stage("Deploy API") {
-                    steps {
-                        script {
-                            apiCurrentTaskRevision = updateTaskDefinition (
-                                taskDefinitionName : apiTaskDefinitionName,
-                                dockerImageName : apiImageName,
-                                awsRegion : awsRegion
-                            )
-                            updateServiceOnECS (
-                                ecsClusterName : clusterName,
-                                ecsServiceName : apiServiceName,
-                                taskDefinitionName : apiTaskDefinitionName,
-                                currentTaskRevision : apiCurrentTaskRevision,
-                                awsRegion : awsRegion
-                            )
-                        }
-                    }
-                }
-                stage("Deploy Celery") {
-                    steps {
-                        script {
-                            celeryCurrentTaskRevision = updateTaskDefinition (
-                                taskDefinitionName : celeryTaskDefinitionName,
-                                dockerImageName : celeryImageName,
-                                awsRegion : awsRegion
-                            )
-                            updateServiceOnECS (
-                                ecsClusterName : clusterName,
-                                ecsServiceName : celeryServiceName,
-                                taskDefinitionName : celeryTaskDefinitionName,
-                                currentTaskRevision : celeryCurrentTaskRevision,
-                                awsRegion : awsRegion
-                            )
-                        }
-                    }
-                }
-                stage("Deploy Beat") {
-                    steps {
-                        script {
-                            cbeatCurrentTaskRevision = updateTaskDefinition (
-                                taskDefinitionName : cbeatTaskDefinitionName,
-                                dockerImageName : beatImageName,
-                                awsRegion : awsRegion
-                            )
-                            updateServiceOnECS (
-                                ecsClusterName : clusterName,
-                                ecsServiceName : cbeatServiceName,
-                                taskDefinitionName : cbeatTaskDefinitionName,
-                                currentTaskRevision : cbeatCurrentTaskRevision,
-                                awsRegion : awsRegion
-                            )
-                        }
                     }
                 }
             }
