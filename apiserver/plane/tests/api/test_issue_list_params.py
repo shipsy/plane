@@ -9,6 +9,7 @@ from plane.utils.issue_list_params import (
     DEFAULT_ISSUE_ORDER_BY,
     ISSUE_GROUP_BY_FIELDS,
     clean_issue_order_by,
+    clean_plain_order_by,
     validate_issue_group_by,
 )
 
@@ -79,6 +80,26 @@ class IssueOrderByCleaningTest(SimpleTestCase):
             self.assertEqual(
                 clean_issue_order_by(value), DEFAULT_ISSUE_ORDER_BY
             )
+
+    def test_unknown_and_bare_relation_names_fall_back(self):
+        for value in ("foo", "labels", "assignees", "workspace", "-created_by"):
+            self.assertEqual(
+                clean_issue_order_by(value), DEFAULT_ISSUE_ORDER_BY
+            )
+
+    def test_caller_default_is_used(self):
+        self.assertEqual(
+            clean_issue_order_by("created_by__password", "created_at"),
+            "created_at",
+        )
+        self.assertEqual(clean_issue_order_by("state_id", "created_at"), "state_id")
+
+    def test_plain_ordering_for_other_lists(self):
+        self.assertEqual(clean_plain_order_by("-created_at", "created_at"), "-created_at")
+        self.assertEqual(
+            clean_plain_order_by("actor__password", "created_at"), "created_at"
+        )
+        self.assertEqual(clean_plain_order_by(None, "created_at"), "created_at")
 
     def test_malformed_values_fall_back(self):
         for value in ("", None, "--created_at", "?", 'name"', "name desc", 5):

@@ -25,8 +25,8 @@ ISSUE_GROUP_BY_FIELDS = frozenset(
     }
 )
 
-# Orderings that follow a relation. Every other ordering must be a plain
-# column or annotation name of the issue list itself (no "__" path).
+# Orderings that follow a relation. Every other ordering must be a column of
+# the issue itself or one of the annotations the issue lists add.
 ISSUE_ORDER_BY_RELATION_FIELDS = frozenset(
     {
         "state__name",
@@ -35,6 +35,17 @@ ISSUE_ORDER_BY_RELATION_FIELDS = frozenset(
         "labels__name",
         "issue_module__module__name",
         "issue_cycle__cycle__name",
+        # the front end sorts by the estimate relation by its plain name
+        "estimate_point",
+    }
+)
+
+ISSUE_ORDER_BY_ANNOTATIONS = frozenset(
+    {
+        "cycle_id",
+        "link_count",
+        "attachment_count",
+        "sub_issues_count",
     }
 )
 
@@ -52,13 +63,41 @@ def validate_issue_group_by(value, param="group_by"):
     return value
 
 
-def clean_issue_order_by(value):
+def _issue_columns():
+    """Names of the issue's own columns; relations only by their _id name"""
+    # Imported here: the models import utilities from this package
+    from plane.db.models import Issue
+
+    names = set()
+    for field in Issue._meta.concrete_fields:
+        names.add(field.attname)
+        if not field.is_relation:
+            names.add(field.name)
+    return names
+
+
+def clean_issue_order_by(value, default=DEFAULT_ISSUE_ORDER_BY):
     """Return value when it is an allowed issue ordering, else the default"""
     if not isinstance(value, str) or not value:
-        return DEFAULT_ISSUE_ORDER_BY
+        return default
     name = value[1:] if value.startswith("-") else value
-    if name in ISSUE_ORDER_BY_RELATION_FIELDS:
+    if (
+        name in ISSUE_ORDER_BY_RELATION_FIELDS
+        or name in ISSUE_ORDER_BY_ANNOTATIONS
+        or name in _issue_columns()
+    ):
         return value
+    return default
+
+
+def clean_plain_order_by(value, default):
+    """
+    For lists of other models: keep an ordering only when it is a plain
+    name with no relation path, else the default
+    """
+    if not isinstance(value, str) or not value:
+        return default
+    name = value[1:] if value.startswith("-") else value
     if "__" in name or not _PLAIN_NAME.match(name):
-        return DEFAULT_ISSUE_ORDER_BY
+        return default
     return value

@@ -44,6 +44,7 @@ from plane.db.models import (
 from plane.utils.analytics_plot import burndown_plot
 
 from .base import BaseAPIView
+from plane.utils.issue_list_params import clean_issue_order_by
 from plane.bgtasks.webhook_task import model_activity
 
 
@@ -627,7 +628,9 @@ class CycleIssueAPIEndpoint(BaseAPIView):
             return Response(serializer.data, status=status.HTTP_200_OK)
 
         # List
-        order_by = request.GET.get("order_by", "created_at")
+        order_by = clean_issue_order_by(
+            request.GET.get("order_by", "created_at"), "created_at"
+        )
         issues = (
             Issue.issue_objects.filter(
                 issue_cycle__cycle_id=cycle_id,

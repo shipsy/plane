@@ -67,6 +67,7 @@ from plane.db.models import (
 from plane.api.utils.update_resolver import resolve_update_values
 from plane.utils.issue_filters import issue_filters, build_custom_property_q_objects
 from .base import BaseAPIView
+from plane.utils.issue_list_params import clean_issue_order_by, clean_plain_order_by
 from datetime import datetime
 
 
@@ -239,7 +240,9 @@ class IssueAPIEndpoint(BaseAPIView):
             "cancelled",
         ]
 
-        order_by_param = request.GET.get("order_by", "-created_at")
+        order_by_param = clean_issue_order_by(
+            request.GET.get("order_by", "-created_at")
+        )
 
         issue_queryset = (
             self.get_queryset()
@@ -1137,7 +1140,11 @@ class IssueActivityAPIEndpoint(BaseAPIView):
             )
             .filter(project__archived_at__isnull=True)
             .select_related("actor", "workspace", "issue", "project")
-        ).order_by(request.GET.get("order_by", "created_at"))
+        ).order_by(
+            clean_plain_order_by(
+                request.GET.get("order_by", "created_at"), "created_at"
+            )
+        )
 
         if pk:
             try:
