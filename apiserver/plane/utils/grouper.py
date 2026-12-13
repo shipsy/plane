@@ -15,9 +15,12 @@ from plane.db.models import (
     State,
     WorkspaceMember,
 )
+from plane.utils.issue_list_params import validate_issue_group_by
 
 
 def issue_queryset_grouper(queryset, group_by, sub_group_by):
+    validate_issue_group_by(group_by, "group_by")
+    validate_issue_group_by(sub_group_by, "sub_group_by")
     FIELD_MAPPER = {
         "label_ids": "labels__id",
         "assignee_ids": "assignees__id",
@@ -62,6 +65,8 @@ def issue_queryset_grouper(queryset, group_by, sub_group_by):
 
 
 def issue_on_results(issues, group_by, sub_group_by):
+    validate_issue_group_by(group_by, "group_by")
+    validate_issue_group_by(sub_group_by, "sub_group_by")
     FIELD_MAPPER = {
         "labels__id": "label_ids",
         "assignees__id": "assignee_ids",

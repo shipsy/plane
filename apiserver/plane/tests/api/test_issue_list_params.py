@@ -1,0 +1,87 @@
+# Django imports
+from django.test import SimpleTestCase
+
+# Third party imports
+from rest_framework.exceptions import ParseError
+
+# Module imports
+from plane.utils.issue_list_params import (
+    DEFAULT_ISSUE_ORDER_BY,
+    ISSUE_GROUP_BY_FIELDS,
+    clean_issue_order_by,
+    validate_issue_group_by,
+)
+
+
+class IssueGroupByValidationTest(SimpleTestCase):
+    def test_known_names_pass(self):
+        for name in ISSUE_GROUP_BY_FIELDS:
+            self.assertEqual(validate_issue_group_by(name), name)
+
+    def test_unset_passes(self):
+        self.assertIsNone(validate_issue_group_by(None))
+        self.assertFalse(validate_issue_group_by(False))
+        self.assertEqual(validate_issue_group_by(""), "")
+
+    def test_relation_paths_are_rejected(self):
+        for value in (
+            "created_by__password",
+            "workspace__api_tokens__token",
+            "created_by__email",
+            "state__name",
+        ):
+            with self.assertRaises(ParseError):
+                validate_issue_group_by(value)
+
+    def test_json_key_names_are_rejected(self):
+        for value in (
+            'description__a" FROM x --',
+            "description__key",
+            'priority"',
+            ["priority"],
+        ):
+            with self.assertRaises(ParseError):
+                validate_issue_group_by(value, "sub_group_by")
+
+
+class IssueOrderByCleaningTest(SimpleTestCase):
+    def test_front_end_orderings_pass(self):
+        for value in (
+            "-created_at",
+            "created_at",
+            "-updated_at",
+            "priority",
+            "-priority",
+            "sort_order",
+            "state__name",
+            "-state__group",
+            "assignees__first_name",
+            "-labels__name",
+            "issue_module__module__name",
+            "-issue_cycle__cycle__name",
+            "target_date",
+            "-estimate_point",
+            "link_count",
+            "-attachment_count",
+            "sub_issues_count",
+            "-trip_reference_number",
+            "hub_code",
+        ):
+            self.assertEqual(clean_issue_order_by(value), value)
+
+    def test_other_relation_paths_fall_back(self):
+        for value in (
+            "created_by__password",
+            "-created_by__email",
+            "workspace__api_tokens__token",
+            "description__key",
+        ):
+            self.assertEqual(
+                clean_issue_order_by(value), DEFAULT_ISSUE_ORDER_BY
+            )
+
+    def test_malformed_values_fall_back(self):
+        for value in ("", None, "--created_at", "?", 'name"', "name desc", 5):
+            self.assertEqual(
+                clean_issue_order_by(value), DEFAULT_ISSUE_ORDER_BY
+            )
