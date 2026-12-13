@@ -1,5 +1,82 @@
-from plane.db.models import APIActivityLog
+# Python imports
+import hashlib
+import json
+
+# Django imports
 from django.urls import resolve
+
+# Module imports
+from plane.db.models import APIActivityLog
+
+REDACTED = "[redacted]"
+
+# Request headers whose value is a credential
+SENSITIVE_HEADERS = frozenset(
+    {
+        "x-api-key",
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "x-csrftoken",
+    }
+)
+
+# JSON keys whose value is a credential, in request and response bodies
+SENSITIVE_KEY_PARTS = (
+    "password",
+    "token",
+    "secret",
+    "api_key",
+    "apikey",
+    "authorization",
+    "cookie",
+    "session",
+)
+SENSITIVE_KEYS = frozenset({"key", "code", "otp"})
+
+
+def token_fingerprint(api_key):
+    """A stable identifier for a key that cannot be used as the key"""
+    digest = hashlib.sha256(str(api_key).encode("utf-8")).hexdigest()
+    return f"sha256:{digest}"
+
+
+def redact_headers(headers):
+    return str(
+        {
+            name: (REDACTED if name.lower() in SENSITIVE_HEADERS else value)
+            for name, value in headers.items()
+        }
+    )
+
+
+def _is_sensitive_key(key):
+    key = str(key).lower()
+    return key in SENSITIVE_KEYS or any(
+        part in key for part in SENSITIVE_KEY_PARTS
+    )
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        return {
+            key: (REDACTED if _is_sensitive_key(key) else _redact(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    return value
+
+
+def redact_body(raw):
+    """Keep JSON bodies with credential values removed; drop anything else"""
+    if not raw:
+        return None
+    try:
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        return json.dumps(_redact(json.loads(text)))
+    except (UnicodeDecodeError, ValueError):
+        return "[not logged: body is not JSON]"
 
 
 class APITokenLogMiddleware:
@@ -52,18 +129,14 @@ class APITokenLogMiddleware:
         if api_key:
             try:
                 APIActivityLog.objects.create(
-                    token_identifier=api_key,
+                    token_identifier=token_fingerprint(api_key),
                     path=request.path,
                     method=request.method,
                     query_params=request.META.get("QUERY_STRING", ""),
-                    headers=str(request.headers),
-                    body=(
-                        request_body.decode("utf-8") if request_body else None
-                    ),
-                    response_body=(
-                        response.content.decode("utf-8")
-                        if response.content
-                        else None
+                    headers=redact_headers(request.headers),
+                    body=redact_body(request_body),
+                    response_body=redact_body(
+                        getattr(response, "content", None)
                     ),
                     response_code=response.status_code,
                     ip_address=request.META.get("REMOTE_ADDR", None),
