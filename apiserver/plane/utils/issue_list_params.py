@@ -76,18 +76,37 @@ def _issue_columns():
     return names
 
 
-def clean_issue_order_by(value, default=DEFAULT_ISSUE_ORDER_BY):
-    """Return value when it is an allowed issue ordering, else the default"""
+def clean_issue_order_by(
+    value, default=DEFAULT_ISSUE_ORDER_BY, annotations=ISSUE_ORDER_BY_ANNOTATIONS
+):
+    """
+    Return value when it is an allowed issue ordering, else the default.
+    Pass annotations=() for a list whose queryset does not add them.
+    """
     if not isinstance(value, str) or not value:
         return default
     name = value[1:] if value.startswith("-") else value
     if (
         name in ISSUE_ORDER_BY_RELATION_FIELDS
-        or name in ISSUE_ORDER_BY_ANNOTATIONS
+        or name in annotations
         or name in _issue_columns()
     ):
         return value
     return default
+
+
+# Orderings the intake (inbox) list offers
+INBOX_ISSUE_ORDER_BY_FIELDS = frozenset(
+    {"issue__created_at", "issue__updated_at", "issue__sequence_id"}
+)
+
+
+def clean_order_by_in(value, allowed, default):
+    """Keep an ordering only when its name is in allowed, else the default"""
+    if not isinstance(value, str) or not value:
+        return default
+    name = value[1:] if value.startswith("-") else value
+    return value if name in allowed else default
 
 
 def clean_plain_order_by(value, default):

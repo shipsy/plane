@@ -10,6 +10,8 @@ from plane.utils.issue_list_params import (
     ISSUE_GROUP_BY_FIELDS,
     clean_issue_order_by,
     clean_plain_order_by,
+    clean_order_by_in,
+    INBOX_ISSUE_ORDER_BY_FIELDS,
     validate_issue_group_by,
 )
 
@@ -100,6 +102,29 @@ class IssueOrderByCleaningTest(SimpleTestCase):
             clean_plain_order_by("actor__password", "created_at"), "created_at"
         )
         self.assertEqual(clean_plain_order_by(None, "created_at"), "created_at")
+
+    def test_annotations_can_be_excluded(self):
+        self.assertEqual(clean_issue_order_by("link_count"), "link_count")
+        self.assertEqual(
+            clean_issue_order_by("link_count", "created_at", annotations=()),
+            "created_at",
+        )
+
+    def test_inbox_orderings(self):
+        default = "-issue__created_at"
+        for value in ("issue__updated_at", "-issue__sequence_id"):
+            self.assertEqual(
+                clean_order_by_in(value, INBOX_ISSUE_ORDER_BY_FIELDS, default),
+                value,
+            )
+        self.assertEqual(
+            clean_order_by_in(
+                "issue__created_by__password",
+                INBOX_ISSUE_ORDER_BY_FIELDS,
+                default,
+            ),
+            default,
+        )
 
     def test_malformed_values_fall_back(self):
         for value in ("", None, "--created_at", "?", 'name"', "name desc", 5):
