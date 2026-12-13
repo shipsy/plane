@@ -403,6 +403,13 @@ ADMIN_BASE_URL = os.environ.get("ADMIN_BASE_URL", None)
 SPACE_BASE_URL = os.environ.get("SPACE_BASE_URL", None)
 APP_BASE_URL = os.environ.get("APP_BASE_URL")
 STATIC_API_TOKEN = os.environ.get("STATIC_API_TOKEN")
+# When on, magic sign-in applies only the workspace, hub scope and
+# permissions that the requesting service bound to the code, and ignores
+# the values posted by the browser. Turn on once every service that calls
+# /auth/magic-generate/ sends them.
+MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS = (
+    os.environ.get("MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS", "0") == "1"
+)
 HARD_DELETE_AFTER_DAYS = int(os.environ.get("HARD_DELETE_AFTER_DAYS", 60))
 
 # Instance Changelog URL

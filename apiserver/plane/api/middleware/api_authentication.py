@@ -29,7 +29,12 @@ class APIKeyAuthentication(authentication.BaseAuthentication):
         User = get_user_model()
         if token == settings.STATIC_API_TOKEN:
             if assume_role_value:
-                user = User.objects.filter(username=assume_role_value).first()
+                # Acting as a named user is a static-token feature; the
+                # user row is created here, after the token is verified
+                user, _ = User.objects.get_or_create(
+                    username=assume_role_value,
+                    defaults={"email": f"{assume_role_value}@example.com"},
+                )
             else:
                 user = User.objects.filter(is_superuser=True).first()
             self.rewite_project_id_in_url()

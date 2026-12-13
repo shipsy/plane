@@ -40,6 +40,8 @@ from plane.authentication.adapter.error import (
 from plane.authentication.rate_limit import AuthenticationThrottle
 from plane.api.views.base import BaseAPIView
 from plane.api.views.project import create_project
+from plane.license.models import InstanceAdmin
+from plane.utils.service_auth import is_service_caller, service_token_for
 
 # Login claims the Ops Dashboard backend binds to a magic code
 LOGIN_CLAIM_FIELDS = (
@@ -51,17 +53,6 @@ LOGIN_CLAIM_FIELDS = (
 )
 
 
-def is_service_caller(request):
-    """True when the request carries the static token or a service API token"""
-    token = request.headers.get("X-Api-Key")
-    if not token:
-        return False
-    if settings.STATIC_API_TOKEN and token == settings.STATIC_API_TOKEN:
-        return True
-    return APIToken.objects.filter(
-        token=token, is_service=True, is_active=True
-    ).exists()
-
 class MagicGenerateEndpoint(BaseAPIView):
     # permission_classes = [
     #     AllowAny,
@@ -70,6 +61,21 @@ class MagicGenerateEndpoint(BaseAPIView):
     throttle_classes = [
         AuthenticationThrottle,
     ]
+
+    def service_token_may_issue(self, service_token, email):
+        if service_token.workspace is None:
+            return False
+        user = User.objects.filter(email=email).first()
+        if user is None:
+            return True
+        if (
+            user.is_superuser
+            or InstanceAdmin.objects.filter(user=user).exists()
+        ):
+            return False
+        return WorkspaceMember.objects.filter(
+            workspace=service_token.workspace, member=user, is_active=True
+        ).exists()
 
     def post(self, request):
         # A code lets the caller sign in as the given user, so only the
@@ -110,6 +116,20 @@ class MagicGenerateEndpoint(BaseAPIView):
                 for field in LOGIN_CLAIM_FIELDS
                 if field in request.data
             } or None
+            # A workspace's service token (unlike the static token) may only
+            # issue codes for its own workspace: never for an instance admin
+            # or for an account outside that workspace
+            service_token = service_token_for(
+                request.headers.get("X-Api-Key")
+            )
+            if service_token is not None:
+                if not self.service_token_may_issue(service_token, email):
+                    return Response(
+                        {"error": "Not allowed"},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+                claims = dict(claims or {})
+                claims["workspace"] = service_token.workspace.slug
             adapter = MagicCodeProvider(
                 request=request, key=email, claims=claims, trusted=True
             )
@@ -236,6 +256,24 @@ class MagicSignInEndpoint(BaseAPIView):
             employee_permissions,
             scoped_issue_access,
         )
+
+    def resolve_login_claims(self, provider, form_claims):
+        """
+        Decide which workspace, hub scope and permissions a sign-in applies.
+
+        Claims bound to the code by the service that requested it always
+        win. The values posted by the browser are used only for a code that
+        was issued to a service caller, and not at all once
+        MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS is on. A code requested by the
+        public (mailed) signs the user in and provisions nothing.
+        """
+        if provider.claims is not None:
+            return self.parse_server_claims(provider.claims)
+        if provider.trusted and not getattr(
+            settings, "MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS", False
+        ):
+            return form_claims
+        return ("", None, None, None, None, None)
 
     def add_user_to_workspace(self, user, workspace_slug):
         admin_user = User.objects.filter(is_superuser=True).first()
@@ -405,8 +443,17 @@ class MagicSignInEndpoint(BaseAPIView):
                     timezone=timezone,
                 )
                 user = provider.authenticate()
-                # Claims bound to the code take precedence over the form
-                if provider.claims is not None:
+                # Claims bound to the code take precedence over the form;
+                # the form counts only for codes issued to a service caller
+                (
+                    workspace,
+                    hub_codes,
+                    hub_names,
+                    is_super_admin,
+                    employee_permissions,
+                    scoped_issue_access,
+                ) = self.resolve_login_claims(
+                    provider,
                     (
                         workspace,
                         hub_codes,
@@ -414,7 +461,8 @@ class MagicSignInEndpoint(BaseAPIView):
                         is_super_admin,
                         employee_permissions,
                         scoped_issue_access,
-                    ) = self.parse_server_claims(provider.claims)
+                    ),
+                )
                 
                 profile, _ = Profile.objects.get_or_create(user=user)
                 profile.language = language
@@ -436,8 +484,9 @@ class MagicSignInEndpoint(BaseAPIView):
                     user.save(update_fields=update_fields)
                 # Login the user and record his device info
                 user_login(request=request, user=user, is_app=True)
-                self.add_user_to_workspace(user, workspace)
-                self.update_workspace_scoped_access(workspace, scoped_issue_access)
+                if workspace:
+                    self.add_user_to_workspace(user, workspace)
+                    self.update_workspace_scoped_access(workspace, scoped_issue_access)
                 # Get the redirection path
                 if next_path:
                     path = str(next_path)
@@ -457,8 +506,17 @@ class MagicSignInEndpoint(BaseAPIView):
                     timezone=timezone,
                 )
                 user = provider.authenticate()
-                # Claims bound to the code take precedence over the form
-                if provider.claims is not None:
+                # Claims bound to the code take precedence over the form;
+                # the form counts only for codes issued to a service caller
+                (
+                    workspace,
+                    hub_codes,
+                    hub_names,
+                    is_super_admin,
+                    employee_permissions,
+                    scoped_issue_access,
+                ) = self.resolve_login_claims(
+                    provider,
                     (
                         workspace,
                         hub_codes,
@@ -466,7 +524,8 @@ class MagicSignInEndpoint(BaseAPIView):
                         is_super_admin,
                         employee_permissions,
                         scoped_issue_access,
-                    ) = self.parse_server_claims(provider.claims)
+                    ),
+                )
                 
                 profile, _ = Profile.objects.get_or_create(user=user)
                 profile.language = language
@@ -487,15 +546,17 @@ class MagicSignInEndpoint(BaseAPIView):
                 if update_fields:
                     user.save(update_fields=update_fields)
                 # Login the user and record his device info
-                self.add_user_to_workspace(user, workspace)
-                self.update_workspace_scoped_access(workspace, scoped_issue_access)
+                if workspace:
+                    self.add_user_to_workspace(user, workspace)
+                    self.update_workspace_scoped_access(workspace, scoped_issue_access)
                 user_login(request=request, user=user, is_app=True)
                 # Get the redirection path
-                path = (
-                    str(next_path)
-                    if next_path
-                    else "/" + workspace
-                )
+                if next_path:
+                    path = str(next_path)
+                elif workspace:
+                    path = "/" + workspace
+                else:
+                    path = get_redirection_path(user=user)
                 # redirect to referer path
                 url = urljoin(base_host(request=request, is_app=True), path)
                 if app_url:
