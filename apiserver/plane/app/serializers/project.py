@@ -223,6 +223,11 @@ class DeployBoardSerializer(BaseSerializer):
             "workspace",
             "project",
             "anchor",
+            # what a board points at is set by the server when it is created
+            "entity_identifier",
+            "entity_name",
+            "inbox",
+            "deleted_at",
         ]
 
 
