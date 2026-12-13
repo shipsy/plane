@@ -53,6 +53,7 @@ class WorkspaceOwnerPermission(BasePermission):
             workspace__slug=view.workspace_slug,
             member=request.user,
             role=Admin,
+            is_active=True,
         ).exists()
 
 

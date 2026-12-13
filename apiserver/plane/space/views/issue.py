@@ -350,7 +350,12 @@ class IssueCommentPublicViewSet(BaseViewSet):
                 {"error": "Comments are not enabled for this project"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        comment = IssueComment.objects.get(pk=pk, actor=request.user)
+        comment = IssueComment.objects.get(
+            pk=pk,
+            actor=request.user,
+            issue_id=issue_id,
+            project_id=project_deploy_board.project_id,
+        )
         serializer = IssueCommentSerializer(
             comment, data=request.data, partial=True
         )
