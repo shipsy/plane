@@ -263,15 +263,23 @@ class MagicSignInEndpoint(BaseAPIView):
 
         Claims bound to the code by the service that requested it always
         win. The values posted by the browser are used only for a code that
-        was issued to a service caller, and not at all once
-        MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS is on. A code requested by the
-        public (mailed) signs the user in and provisions nothing.
+        was issued to a service caller, and only for the fields that caller
+        did not bind; not at all once MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS is
+        on. A code requested by the public (mailed) signs the user in and
+        provisions nothing.
         """
-        if provider.claims is not None:
-            return self.parse_server_claims(provider.claims)
-        if provider.trusted and not getattr(
+        form_allowed = provider.trusted and not getattr(
             settings, "MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS", False
-        ):
+        )
+        if provider.claims is not None:
+            bound = self.parse_server_claims(provider.claims)
+            if not form_allowed:
+                return bound
+            return tuple(
+                form_value if bound_value in (None, "") else bound_value
+                for bound_value, form_value in zip(bound, form_claims)
+            )
+        if form_allowed:
             return form_claims
         return ("", None, None, None, None, None)
 

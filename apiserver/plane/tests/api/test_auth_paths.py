@@ -61,7 +61,18 @@ class MagicSignInClaimsTest(SimpleTestCase):
         )
         self.assertEqual(resolved[0], "globex")
         self.assertIs(resolved[3], False)
-        self.assertIsNone(resolved[1])
+        # fields the caller did not bind still come from the form
+        self.assertEqual(resolved[1], FORM[1])
+        self.assertEqual(resolved[4], FORM[4])
+
+    def test_untrusted_code_with_claims_ignores_the_form(self):
+        resolved = self.resolve({"workspace": "globex"}, False)
+        self.assertEqual(resolved, ("globex", None, None, None, None, None))
+
+    @override_settings(MAGIC_SIGN_IN_REQUIRE_BOUND_CLAIMS=True)
+    def test_only_bound_claims_once_they_are_required(self):
+        resolved = self.resolve({"workspace": "globex"}, True)
+        self.assertEqual(resolved, ("globex", None, None, None, None, None))
 
 
 @override_settings(STATIC_API_TOKEN="static-token")
