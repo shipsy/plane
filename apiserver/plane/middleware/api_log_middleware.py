@@ -32,7 +32,9 @@ SENSITIVE_KEY_PARTS = (
     "cookie",
     "session",
 )
-SENSITIVE_KEYS = frozenset({"key", "code", "otp"})
+# Short names that hold a credential only on the sign-in routes; elsewhere
+# "key" and "code" are ordinary fields (custom properties, estimate points)
+AUTH_PATH_SENSITIVE_KEYS = frozenset({"key", "code", "otp"})
 
 
 def token_fingerprint(api_key):
@@ -50,32 +52,44 @@ def redact_headers(headers):
     )
 
 
-def _is_sensitive_key(key):
+def _is_sensitive_key(key, auth_path):
     key = str(key).lower()
-    return key in SENSITIVE_KEYS or any(
-        part in key for part in SENSITIVE_KEY_PARTS
-    )
+    if auth_path and key in AUTH_PATH_SENSITIVE_KEYS:
+        return True
+    return any(part in key for part in SENSITIVE_KEY_PARTS)
 
 
-def _redact(value):
+def _redact(value, auth_path):
     if isinstance(value, dict):
         return {
-            key: (REDACTED if _is_sensitive_key(key) else _redact(item))
+            key: (
+                REDACTED
+                if _is_sensitive_key(key, auth_path)
+                else _redact(item, auth_path)
+            )
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [_redact(item) for item in value]
+        return [_redact(item, auth_path) for item in value]
     return value
 
 
-def redact_body(raw):
-    """Keep JSON bodies with credential values removed; drop anything else"""
+def is_auth_path(path):
+    return str(path or "").startswith("/auth/")
+
+
+def redact_body(raw, auth_path=False):
+    """
+    Keep JSON bodies with credential values removed; drop anything else.
+    auth_path: the request is for a sign-in route, where "key", "code" and
+    "otp" are credentials too.
+    """
     if not raw:
         return None
     try:
         text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-        return json.dumps(_redact(json.loads(text)))
-    except (UnicodeDecodeError, ValueError):
+        return json.dumps(_redact(json.loads(text), auth_path))
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return "[not logged: body is not JSON]"
 
 
@@ -128,15 +142,16 @@ class APITokenLogMiddleware:
         # If the API key is present, log the request
         if api_key:
             try:
+                auth_path = is_auth_path(request.path)
                 APIActivityLog.objects.create(
                     token_identifier=token_fingerprint(api_key),
                     path=request.path,
                     method=request.method,
                     query_params=request.META.get("QUERY_STRING", ""),
                     headers=redact_headers(request.headers),
-                    body=redact_body(request_body),
+                    body=redact_body(request_body, auth_path),
                     response_body=redact_body(
-                        getattr(response, "content", None)
+                        getattr(response, "content", None), auth_path
                     ),
                     response_code=response.status_code,
                     ip_address=request.META.get("REMOTE_ADDR", None),

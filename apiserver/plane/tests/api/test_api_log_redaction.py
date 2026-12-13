@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 from plane.middleware.api_log_middleware import (
     REDACTED,
     redact_body,
+    is_auth_path,
     redact_headers,
     token_fingerprint,
 )
@@ -38,6 +39,27 @@ class ApiLogRedactionTest(SimpleTestCase):
         self.assertNotIn("Bearer abc", logged)
         self.assertIn("application/json", logged)
 
+    def test_key_and_code_are_kept_outside_sign_in_routes(self):
+        body = json.dumps(
+            {
+                "custom_properties": [{"key": "awb", "value": "123"}],
+                "code": "E42",
+                "api_token": "t",
+            }
+        ).encode()
+        logged = json.loads(redact_body(body))
+        self.assertEqual(logged["custom_properties"][0]["key"], "awb")
+        self.assertEqual(logged["code"], "E42")
+        self.assertEqual(logged["api_token"], REDACTED)
+        self.assertTrue(is_auth_path("/auth/magic-generate/"))
+        self.assertFalse(is_auth_path("/api/v1/workspaces/x/"))
+
+    def test_deeply_nested_body_is_not_logged(self):
+        self.assertEqual(
+            redact_body(b"[" * 100000 + b"]" * 100000),
+            "[not logged: body is not JSON]",
+        )
+
     def test_credential_values_in_json_bodies_are_redacted(self):
         logged = json.loads(
             redact_body(
@@ -50,7 +72,8 @@ class ApiLogRedactionTest(SimpleTestCase):
                         "secret_key": "s",
                         "access_token": "t",
                     }
-                ).encode()
+                ).encode(),
+                auth_path=True,
             )
         )
         self.assertEqual(logged["key"], REDACTED)
