@@ -38,5 +38,20 @@ def base_host(request, is_admin=False, is_space=False, is_app=False):
     return base_origin
 
 
+def reset_link_base(request):
+    """
+    Host for links mailed to a user. Never the raw Origin header: the
+    configured app URL, or an Origin that is on the configured allow-list.
+    Returns None when neither is available.
+    """
+    if settings.APP_BASE_URL:
+        return str(settings.APP_BASE_URL).rstrip("/")
+    origin = request.META.get("HTTP_ORIGIN")
+    allowed = getattr(settings, "CORS_ALLOWED_ORIGINS", None) or []
+    if origin and origin in allowed:
+        return str(origin).rstrip("/")
+    return None
+
+
 def user_ip(request):
     return str(request.META.get("REMOTE_ADDR"))

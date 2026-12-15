@@ -27,7 +27,7 @@ from plane.bgtasks.forgot_password_task import forgot_password
 from plane.license.models import Instance
 from plane.db.models import User
 from plane.license.utils.instance_value import get_configuration_value
-from plane.authentication.utils.host import base_host
+from plane.authentication.utils.host import base_host, reset_link_base
 from plane.authentication.adapter.error import (
     AuthenticationException,
     AUTHENTICATION_ERROR_CODES,
@@ -103,7 +103,12 @@ class ForgotPasswordEndpoint(APIView):
         if user:
             # Get the reset token for user
             uidb64, token = generate_password_token(user=user)
-            current_site = request.META.get("HTTP_ORIGIN")
+            current_site = reset_link_base(request)
+            if not current_site:
+                return Response(
+                    {"error": "Password reset is not available"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             # send the forgot password email
             forgot_password.delay(
                 user.first_name, user.email, uidb64, token, current_site
