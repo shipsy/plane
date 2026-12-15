@@ -531,7 +531,7 @@ class ProjectViewSet(BaseViewSet):
                 is_active=True,
             ).exists()
         ):
-            project = Project.objects.get(pk=pk)
+            project = Project.objects.get(pk=pk, workspace__slug=slug)
             project.delete()
 
             # Delete the project members
@@ -743,6 +743,16 @@ class DeployBoardViewSet(BaseViewSet):
     serializer_class = DeployBoardSerializer
     model = DeployBoard
 
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                workspace__slug=self.kwargs.get("slug"),
+                project_id=self.kwargs.get("project_id"),
+            )
+        )
+
     def list(self, request, slug, project_id):
         project_deploy_board = DeployBoard.objects.filter(
             entity_name="project",
@@ -753,7 +763,22 @@ class DeployBoardViewSet(BaseViewSet):
         serializer = DeployBoardSerializer(project_deploy_board)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @allow_permission([ROLE.ADMIN])
+    def partial_update(self, request, slug, project_id, pk):
+        return super().partial_update(
+            request, slug=slug, project_id=project_id, pk=pk
+        )
+
+    @allow_permission([ROLE.ADMIN])
+    def destroy(self, request, slug, project_id, pk):
+        return super().destroy(
+            request, slug=slug, project_id=project_id, pk=pk
+        )
+
+    @allow_permission([ROLE.ADMIN])
     def create(self, request, slug, project_id):
+        # The project must belong to the workspace in the URL
+        project = Project.objects.get(pk=project_id, workspace__slug=slug)
         comments = request.data.get("is_comments_enabled", False)
         reactions = request.data.get("is_reactions_enabled", False)
         inbox = request.data.get("inbox", None)
@@ -771,8 +796,8 @@ class DeployBoardViewSet(BaseViewSet):
 
         project_deploy_board, _ = DeployBoard.objects.get_or_create(
             entity_name="project",
-            entity_identifier=project_id,
-            project_id=project_id,
+            entity_identifier=project.id,
+            project_id=project.id,
         )
         project_deploy_board.inbox = inbox
         project_deploy_board.view_props = views

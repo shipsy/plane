@@ -620,10 +620,12 @@ class IssueCommentSerializer(BaseSerializer):
             "workspace",
             "project",
             "issue",
+            "actor",
             "created_by",
             "updated_by",
             "created_at",
             "updated_at",
+            "deleted_at",
         ]
 
 
