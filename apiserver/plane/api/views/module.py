@@ -32,6 +32,7 @@ from plane.db.models import (
 )
 
 from .base import BaseAPIView
+from plane.utils.issue_list_params import clean_issue_order_by
 from plane.bgtasks.webhook_task import model_activity
 
 
@@ -371,7 +372,12 @@ class ModuleIssueAPIEndpoint(BaseAPIView):
         )
 
     def get(self, request, slug, project_id, module_id):
-        order_by = request.GET.get("order_by", "created_at")
+        # this list is ordered before any count annotation is added
+        order_by = clean_issue_order_by(
+            request.GET.get("order_by", "created_at"),
+            "created_at",
+            annotations=(),
+        )
         issues = (
             Issue.issue_objects.filter(
                 issue_module__module_id=module_id,

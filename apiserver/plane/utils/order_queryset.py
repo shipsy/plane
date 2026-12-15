@@ -6,6 +6,9 @@ from django.db.models import (
     When,
 )
 
+# Module imports
+from plane.utils.issue_list_params import clean_issue_order_by
+
 # Custom ordering for priority and state
 PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"]
 STATE_ORDER = [
@@ -18,6 +21,8 @@ STATE_ORDER = [
 
 
 def order_issue_queryset(issue_queryset, order_by_param="-created_at"):
+    # Only known orderings: the value comes from the request
+    order_by_param = clean_issue_order_by(order_by_param)
     # Priority Ordering
     if order_by_param == "priority" or order_by_param == "-priority":
         issue_queryset = issue_queryset.annotate(

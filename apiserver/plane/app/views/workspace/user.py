@@ -57,6 +57,7 @@ from plane.utils.grouper import (
     issue_queryset_grouper,
 )
 from plane.utils.issue_filters import issue_filters
+from plane.utils.issue_list_params import clean_plain_order_by
 from plane.utils.order_queryset import order_issue_queryset
 from plane.utils.paginator import (
     GroupedOffsetPaginator,
@@ -399,7 +400,9 @@ class WorkspaceUserActivityEndpoint(BaseAPIView):
             queryset = queryset.filter(project__in=projects)
 
         return self.paginate(
-            order_by=request.GET.get("order_by", "-created_at"),
+            order_by=clean_plain_order_by(
+                request.GET.get("order_by", "-created_at"), "-created_at"
+            ),
             request=request,
             queryset=queryset,
             on_results=lambda issue_activities: IssueActivitySerializer(
