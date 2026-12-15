@@ -3,7 +3,6 @@ import json
 from urllib.parse import urlencode, urljoin
 
 # Django imports
-from django.conf import settings
 from django.core.validators import validate_email
 from django.http import HttpResponseRedirect
 from django.views import View
@@ -28,7 +27,7 @@ from plane.bgtasks.magic_link_code_task import magic_link
 from plane.license.models import Instance
 from plane.authentication.utils.host import base_host
 from plane.db.models import (
-    APIToken, User, Profile, Workspace, WorkspaceMember, Project,
+    User, Profile, Workspace, WorkspaceMember, Project,
     ProjectMember
 )
 from plane.app.serializers import ProjectSerializer
@@ -40,6 +39,7 @@ from plane.authentication.adapter.error import (
 from plane.authentication.rate_limit import AuthenticationThrottle
 from plane.api.views.base import BaseAPIView
 from plane.api.views.project import create_project
+from plane.utils.service_auth import is_service_caller
 
 # Login claims the Ops Dashboard backend binds to a magic code
 LOGIN_CLAIM_FIELDS = (
@@ -50,17 +50,6 @@ LOGIN_CLAIM_FIELDS = (
     "scoped_issue_access",
 )
 
-
-def is_service_caller(request):
-    """True when the request carries the static token or a service API token"""
-    token = request.headers.get("X-Api-Key")
-    if not token:
-        return False
-    if settings.STATIC_API_TOKEN and token == settings.STATIC_API_TOKEN:
-        return True
-    return APIToken.objects.filter(
-        token=token, is_service=True, is_active=True
-    ).exists()
 
 class MagicGenerateEndpoint(BaseAPIView):
     # permission_classes = [

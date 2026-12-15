@@ -1,5 +1,20 @@
 from plane.db.models import APIActivityLog
+from plane.utils.service_auth import hash_api_token
 from django.urls import resolve
+
+# Never written to the log: they would let a log reader act as the caller.
+SECRET_HEADERS = {"x-api-key", "authorization", "cookie", "x-csrftoken"}
+# Auth responses carry sign-in codes (magic-generate returns key + token).
+SECRET_RESPONSE_PATH_PREFIX = "/auth/"
+
+
+def redacted_headers(headers):
+    return str(
+        {
+            name: ("[redacted]" if name.lower() in SECRET_HEADERS else value)
+            for name, value in headers.items()
+        }
+    )
 
 
 class APITokenLogMiddleware:
@@ -52,17 +67,18 @@ class APITokenLogMiddleware:
         if api_key:
             try:
                 APIActivityLog.objects.create(
-                    token_identifier=api_key,
+                    token_identifier=hash_api_token(api_key),
                     path=request.path,
                     method=request.method,
                     query_params=request.META.get("QUERY_STRING", ""),
-                    headers=str(request.headers),
+                    headers=redacted_headers(request.headers),
                     body=(
                         request_body.decode("utf-8") if request_body else None
                     ),
                     response_body=(
                         response.content.decode("utf-8")
                         if response.content
+                        and not request.path.startswith(SECRET_RESPONSE_PATH_PREFIX)
                         else None
                     ),
                     response_code=response.status_code,

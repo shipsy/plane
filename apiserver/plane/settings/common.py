@@ -34,7 +34,15 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 print(f"BASE_DIR: {BASE_DIR}")
 load_dotenv(os.path.join(BASE_DIR, "file.env"))
 # Secret Key
-SECRET_KEY = os.environ.get("SECRET_KEY", get_random_secret_key())
+SECRET_KEY = os.environ.get("SECRET_KEY") or get_random_secret_key()
+# Earlier keys, comma-separated, still accepted while SECRET_KEY is rotated:
+# sessions signed with them stay valid and encrypted instance settings still
+# decrypt (run `manage.py rotate_secret_key` to re-encrypt them).
+SECRET_KEY_FALLBACKS = [
+    key.strip()
+    for key in os.environ.get("SECRET_KEY_FALLBACKS", "").split(",")
+    if key.strip()
+]
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = int(os.environ.get("DEBUG", "0"))
@@ -402,6 +410,8 @@ CSRF_FAILURE_VIEW = "plane.authentication.views.common.csrf_failure"
 ADMIN_BASE_URL = os.environ.get("ADMIN_BASE_URL", None)
 SPACE_BASE_URL = os.environ.get("SPACE_BASE_URL", None)
 APP_BASE_URL = os.environ.get("APP_BASE_URL")
+# Comma-separated to rotate without a cut-over: the first is current, the
+# rest stay accepted until removed (see plane.utils.service_auth).
 STATIC_API_TOKEN = os.environ.get("STATIC_API_TOKEN")
 HARD_DELETE_AFTER_DAYS = int(os.environ.get("HARD_DELETE_AFTER_DAYS", 60))
 
