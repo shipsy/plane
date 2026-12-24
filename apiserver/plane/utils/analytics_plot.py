@@ -27,6 +27,47 @@ from django.utils import timezone
 # Module imports
 from plane.db.models import Issue, Project
 
+# The only columns an analytics plot may use as x-axis or segment, and the
+# only measures it may use as y-axis. The values come from the request or
+# from a saved view, and are used as column references.
+VALID_ANALYTICS_XAXIS_SEGMENT = (
+    "state_id",
+    "state__group",
+    "labels__id",
+    "assignees__id",
+    "estimate_point",
+    "estimate_point__value",
+    "issue_cycle__cycle_id",
+    "issue_module__module_id",
+    "priority",
+    "start_date",
+    "target_date",
+    "start_date_time",
+    "target_date_time",
+    "created_at",
+    "completed_at",
+)
+
+VALID_ANALYTICS_YAXIS = (
+    "issue_count",
+    "estimate",
+)
+
+
+class InvalidAnalyticsAxis(ValueError):
+    """Raised when a plot is asked for with an axis outside the lists above"""
+
+
+def validate_analytics_axes(x_axis, y_axis, segment=None):
+    if x_axis not in VALID_ANALYTICS_XAXIS_SEGMENT:
+        raise InvalidAnalyticsAxis("Invalid x-axis")
+    if y_axis not in VALID_ANALYTICS_YAXIS:
+        raise InvalidAnalyticsAxis("Invalid y-axis")
+    if segment and (
+        segment not in VALID_ANALYTICS_XAXIS_SEGMENT or segment == x_axis
+    ):
+        raise InvalidAnalyticsAxis("Invalid segment")
+
 
 def annotate_with_monthly_dimension(queryset, field_name, attribute):
     # Get the year and the months
@@ -59,6 +100,8 @@ def sort_data(data, temp_axis):
 
 
 def build_graph_plot(queryset, x_axis, y_axis, segment=None):
+    # Every caller is covered here: request, saved view and export task
+    validate_analytics_axes(x_axis, y_axis, segment)
     # temp x_axis
     temp_axis = x_axis
     # Extract the x_axis and queryset

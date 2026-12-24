@@ -13,6 +13,7 @@ class APITokenSerializer(BaseSerializer):
             "updated_at",
             "workspace",
             "user",
+            "is_service",
         ]
 
 

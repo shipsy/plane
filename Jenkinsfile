@@ -194,6 +194,9 @@ pipeline {
                         argocdCommit(
                             dockerImageUri: "${ecrHost}/${eksImages[app]}".toString(),
                             deploymentYamlPath: "accounts/shipsy-eu/${app}/deployment.yaml",
+                            // Each Deployment's app container is named after its folder; naming it keeps the bump off
+                            // the render-config init container (config-render) of apiserver, celery and celery-beat.
+                            containerName: app,
                             credentialsId: "shipsy-tech-user",
                             autoMerge: true
                         )

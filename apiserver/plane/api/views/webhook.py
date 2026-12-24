@@ -6,16 +6,55 @@ from rest_framework import status
 from rest_framework.response import Response
 
 # Module imports
-from plane.db.models import Webhook, WebhookLog, Workspace
+from plane.db.models import (
+    APIToken,
+    Webhook,
+    WebhookLog,
+    Workspace,
+    WorkspaceMember,
+)
 from plane.db.models.webhook import generate_token
 from .base import BaseAPIView
 from plane.app.permissions import allow_permission, ROLE
 from plane.app.serializers import WebhookSerializer, WebhookLogSerializer
+from plane.utils.service_auth import is_static_token
+
+
+def can_manage_webhooks(request, slug):
+    """Static token, the workspace's own service token, or a workspace admin"""
+    token = request.auth
+    if is_static_token(token):
+        return True
+    if (
+        token
+        and APIToken.objects.filter(
+            token=token,
+            is_service=True,
+            is_active=True,
+            workspace__slug=slug,
+        ).exists()
+    ):
+        return True
+    return WorkspaceMember.objects.filter(
+        member=request.user,
+        workspace__slug=slug,
+        role=ROLE.ADMIN.value,
+        is_active=True,
+    ).exists()
+
+
+def webhook_permission_denied():
+    return Response(
+        {"error": "You don't have the required permissions."},
+        status=status.HTTP_403_FORBIDDEN,
+    )
 
 
 class WebhookEndpoint(BaseAPIView):
 
     def post(self, request, slug):
+        if not can_manage_webhooks(request, slug):
+            return webhook_permission_denied()
         workspace = Workspace.objects.get(slug=slug)
         try:
             serializer = WebhookSerializer(
@@ -38,6 +77,8 @@ class WebhookEndpoint(BaseAPIView):
             raise IntegrityError
 
     def get(self, request, slug, pk=None):
+        if not can_manage_webhooks(request, slug):
+            return webhook_permission_denied()
         if pk is None:
             webhooks = Webhook.objects.filter(workspace__slug=slug)
             serializer = WebhookSerializer(
@@ -77,6 +118,8 @@ class WebhookEndpoint(BaseAPIView):
             return Response(serializer.data, status=status.HTTP_200_OK)
 
     def patch(self, request, slug, pk):
+        if not can_manage_webhooks(request, slug):
+            return webhook_permission_denied()
         webhook = Webhook.objects.get(workspace__slug=slug, pk=pk)
         serializer = WebhookSerializer(
             webhook,
@@ -102,6 +145,8 @@ class WebhookEndpoint(BaseAPIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, slug, pk):
+        if not can_manage_webhooks(request, slug):
+            return webhook_permission_denied()
         webhook = Webhook.objects.get(pk=pk, workspace__slug=slug)
         webhook.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

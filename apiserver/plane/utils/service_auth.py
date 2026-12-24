@@ -1,5 +1,4 @@
 # Python imports
-import hashlib
 import hmac
 
 # Django imports
@@ -11,29 +10,36 @@ from plane.db.models import APIToken
 
 def static_api_tokens():
     """
-    The accepted static API tokens. STATIC_API_TOKEN may hold several,
-    comma-separated, so a token can be rotated without a cut-over: the first
-    is the current one, the rest stay valid until they are removed.
+    The accepted static tokens: STATIC_API_TOKEN (the one callers send) and,
+    while it is rotated, STATIC_API_TOKEN_FALLBACKS (earlier tokens that stay
+    valid until removed), like SECRET_KEY and SECRET_KEY_FALLBACKS.
     """
-    raw = settings.STATIC_API_TOKEN or ""
-    return [token.strip() for token in raw.split(",") if token.strip()]
+    tokens = [settings.STATIC_API_TOKEN]
+    tokens.extend(getattr(settings, "STATIC_API_TOKEN_FALLBACKS", None) or [])
+    return [token for token in tokens if token]
 
 
-def is_static_api_token(token):
-    """True when token is one of the static API tokens (constant time)."""
+def is_static_token(token):
+    """True when token is one of the instance's static tokens"""
     if not token:
         return False
-    given = token.encode()
+    given = str(token).encode()
     matched = False
-    # Compare against every token, so the time taken does not reveal which.
+    # Compare with every token, so the time taken does not reveal which matched
     for static_token in static_api_tokens():
         matched |= hmac.compare_digest(given, static_token.encode())
     return matched
 
 
-def hash_api_token(token):
-    """A stable, non-reversible id for logging an API token."""
-    return "sha256:" + hashlib.sha256(token.encode()).hexdigest()
+def service_token_for(token):
+    """The active service API token row for token, or None"""
+    if not token or is_static_token(token):
+        return None
+    return (
+        APIToken.objects.filter(token=token, is_service=True, is_active=True)
+        .select_related("workspace")
+        .first()
+    )
 
 
 def is_service_caller(request):
@@ -41,8 +47,24 @@ def is_service_caller(request):
     token = request.headers.get("X-Api-Key")
     if not token:
         return False
-    if is_static_api_token(token):
+    if is_static_token(token):
         return True
-    return APIToken.objects.filter(
-        token=token, is_service=True, is_active=True
-    ).exists()
+    return service_token_for(token) is not None
+
+
+def may_provision_workspace(token, slug):
+    """
+    Who may have a workspace, its default project and memberships created
+    on their behalf: the static token for any workspace, a service token
+    for its own workspace only.
+    """
+    if not token or not slug:
+        return False
+    if is_static_token(token):
+        return True
+    service_token = service_token_for(token)
+    return bool(
+        service_token
+        and service_token.workspace
+        and service_token.workspace.slug == slug
+    )

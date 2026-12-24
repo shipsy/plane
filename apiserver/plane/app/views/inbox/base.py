@@ -36,6 +36,10 @@ from plane.app.serializers import (
     InboxIssueDetailSerializer,
 )
 from plane.utils.issue_filters import issue_filters, apply_user_hub_filters
+from plane.utils.issue_list_params import (
+    INBOX_ISSUE_ORDER_BY_FIELDS,
+    clean_order_by_in,
+)
 from plane.bgtasks.issue_activities_task import issue_activity
 
 
@@ -220,7 +224,13 @@ class InboxIssueViewSet(BaseViewSet):
                     Value([], output_field=ArrayField(UUIDField())),
                 )
             )
-        ).order_by(request.GET.get("order_by", "-issue__created_at"))
+        ).order_by(
+            clean_order_by_in(
+                request.GET.get("order_by", "-issue__created_at"),
+                INBOX_ISSUE_ORDER_BY_FIELDS,
+                "-issue__created_at",
+            )
+        )
         # inbox status filter
         inbox_status = [
             item

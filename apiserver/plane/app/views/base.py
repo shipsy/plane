@@ -44,6 +44,13 @@ class TimezoneMixin:
 class BaseViewSet(TimezoneMixin, ModelViewSet, BasePaginator):
     model = None
 
+    def update(self, request, *args, **kwargs):
+        # PUT goes through partial_update, so the role checks and custom
+        # handling a viewset puts on PATCH apply to both verbs
+        if not kwargs.pop("partial", False):
+            return self.partial_update(request, *args, **kwargs)
+        return super().update(request, *args, partial=True, **kwargs)
+
     permission_classes = [
         IsAuthenticated,
     ]

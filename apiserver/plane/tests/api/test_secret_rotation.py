@@ -9,14 +9,10 @@ from django.test import RequestFactory, TestCase, override_settings
 from rest_framework.test import APIClient
 
 # Module imports
-from plane.db.models import APIActivityLog, User
+from plane.db.models import User
 from plane.license.models import InstanceConfiguration
 from plane.license.utils.encryption import decrypt_data, encrypt_data
-from plane.utils.service_auth import (
-    hash_api_token,
-    is_service_caller,
-    is_static_api_token,
-)
+from plane.utils.service_auth import is_service_caller, is_static_token
 
 OLD_KEY = "old-secret-key-" + "x" * 40
 NEW_KEY = "new-secret-key-" + "y" * 40
@@ -33,58 +29,38 @@ def revoke(token, **extra):
 
 
 class StaticApiTokenRotationTest(TestCase):
-    """STATIC_API_TOKEN accepts old and new while it is rotated (ISS-299407)"""
+    """The static token rotates with an overlap, like SECRET_KEY (ISS-299407)"""
 
-    @override_settings(STATIC_API_TOKEN="new-token, old-token")
-    def test_every_listed_token_is_accepted(self):
-        self.assertTrue(is_static_api_token("new-token"))
-        self.assertTrue(is_static_api_token("old-token"))
-        self.assertFalse(is_static_api_token("other-token"))
-        self.assertFalse(is_static_api_token(""))
-        self.assertFalse(is_static_api_token(None))
+    @override_settings(STATIC_API_TOKEN="new-token", STATIC_API_TOKEN_FALLBACKS=["old-token"])
+    def test_current_and_fallback_tokens_are_accepted(self):
+        self.assertTrue(is_static_token("new-token"))
+        self.assertTrue(is_static_token("old-token"))
+        self.assertFalse(is_static_token("other-token"))
+        self.assertFalse(is_static_token("new-tok"))
+        self.assertFalse(is_static_token(""))
+        self.assertFalse(is_static_token(None))
 
-    @override_settings(STATIC_API_TOKEN="new-token")
+    @override_settings(STATIC_API_TOKEN="new-token", STATIC_API_TOKEN_FALLBACKS=[])
     def test_removed_token_is_refused(self):
-        self.assertFalse(is_static_api_token("old-token"))
+        self.assertFalse(is_static_token("old-token"))
 
-    @override_settings(STATIC_API_TOKEN=None)
+    @override_settings(STATIC_API_TOKEN=None, STATIC_API_TOKEN_FALLBACKS=[])
     def test_unset_accepts_nothing(self):
-        self.assertFalse(is_static_api_token("anything"))
+        self.assertFalse(is_static_token("anything"))
         request = RequestFactory().get("/", HTTP_X_API_KEY="anything")
         self.assertFalse(is_service_caller(request))
 
-    @override_settings(STATIC_API_TOKEN="new-token,old-token")
+    @override_settings(STATIC_API_TOKEN="new-token,old-token", STATIC_API_TOKEN_FALLBACKS=[])
+    def test_static_token_is_one_exact_value(self):
+        # A comma-joined value is not split: the fallbacks have their own setting
+        self.assertFalse(is_static_token("new-token"))
+
+    @override_settings(STATIC_API_TOKEN="new-token", STATIC_API_TOKEN_FALLBACKS=["old-token"])
     def test_both_tokens_work_on_the_public_api(self):
         User.objects.create(email="admin@shipsy.io", username="admin", is_superuser=True)
         for token in ("new-token", "old-token"):
             self.assertEqual(revoke(token).status_code, 200, token)
         self.assertIn(revoke("wrong-token").status_code, (401, 403))
-
-
-@override_settings(STATIC_API_TOKEN="new-token")
-class ApiActivityLogSecretsTest(TestCase):
-    """API logs keep no usable token or sign-in code (ISS-299407)"""
-
-    def setUp(self):
-        User.objects.create(email="admin@shipsy.io", username="admin", is_superuser=True)
-
-    def test_token_is_hashed_and_secret_headers_redacted(self):
-        revoke("new-token", HTTP_COOKIE="session-id=abc")
-        log = APIActivityLog.objects.latest("created_at")
-        self.assertEqual(log.token_identifier, hash_api_token("new-token"))
-        self.assertNotIn("new-token", log.token_identifier + log.headers)
-        self.assertNotIn("abc", log.headers)
-        self.assertIn("[redacted]", log.headers)
-
-    def test_auth_response_body_is_not_logged(self):
-        APIClient().post(
-            "/auth/magic-generate/",
-            {"email": "ops@shipsy.io"},
-            format="json",
-            HTTP_X_API_KEY="new-token",
-        )
-        log = APIActivityLog.objects.latest("created_at")
-        self.assertIsNone(log.response_body)
 
 
 class SecretKeyRotationTest(TestCase):

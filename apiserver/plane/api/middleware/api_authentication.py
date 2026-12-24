@@ -8,7 +8,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 # Module imports
 from plane.db.models import APIToken
-from plane.utils.service_auth import is_static_api_token
+from plane.utils.service_auth import is_static_token
 from django.contrib.auth import get_user_model
 
 class APIKeyAuthentication(authentication.BaseAuthentication):
@@ -27,9 +27,14 @@ class APIKeyAuthentication(authentication.BaseAuthentication):
     def validate_api_token(self, token, assume_role_value=None):
         # Check if the token matches the static token from settings
         User = get_user_model()
-        if is_static_api_token(token):
+        if is_static_token(token):
             if assume_role_value:
-                user = User.objects.filter(username=assume_role_value).first()
+                # Acting as a named user is a static-token feature; the
+                # user row is created here, after the token is verified
+                user, _ = User.objects.get_or_create(
+                    username=assume_role_value,
+                    defaults={"email": f"{assume_role_value}@example.com"},
+                )
             else:
                 user = User.objects.filter(is_superuser=True).first()
             self.rewite_project_id_in_url()

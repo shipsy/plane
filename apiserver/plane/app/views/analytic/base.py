@@ -16,7 +16,11 @@ from plane.app.serializers import AnalyticViewSerializer
 from plane.app.views.base import BaseAPIView, BaseViewSet
 from plane.bgtasks.analytic_plot_export import analytic_export_task
 from plane.db.models import AnalyticView, Issue, Workspace
-from plane.utils.analytics_plot import build_graph_plot
+from plane.utils.analytics_plot import (
+    InvalidAnalyticsAxis,
+    build_graph_plot,
+    validate_analytics_axes,
+)
 from plane.utils.issue_filters import issue_filters
 from plane.app.permissions import allow_permission, ROLE
 
@@ -252,7 +256,8 @@ class SavedAnalyticEndpoint(BaseAPIView):
         )
 
         filter = analytic_view.query
-        queryset = Issue.issue_objects.filter(**filter)
+        # A saved view only ever covers the workspace it belongs to
+        queryset = Issue.issue_objects.filter(workspace__slug=slug, **filter)
 
         x_axis = analytic_view.query_dict.get("x_axis", False)
         y_axis = analytic_view.query_dict.get("y_axis", False)
@@ -264,6 +269,15 @@ class SavedAnalyticEndpoint(BaseAPIView):
             )
 
         segment = request.GET.get("segment", False)
+        try:
+            validate_analytics_axes(x_axis, y_axis, segment)
+        except InvalidAnalyticsAxis:
+            return Response(
+                {
+                    "error": "x-axis, y-axis and segment should be valid and segment cannot be same as x-axis"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         distribution = build_graph_plot(
             queryset=queryset, x_axis=x_axis, y_axis=y_axis, segment=segment
         )

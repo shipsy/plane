@@ -1,6 +1,6 @@
 from rest_framework.throttling import SimpleRateThrottle
 
-from plane.utils.service_auth import is_static_api_token
+from plane.utils.service_auth import is_static_token
 
 
 class ApiKeyRateThrottle(SimpleRateThrottle):
@@ -14,7 +14,7 @@ class ApiKeyRateThrottle(SimpleRateThrottle):
             return None  # Allow the request if there's no API key
 
         # Bypass rate limiting for static API token
-        if is_static_api_token(api_key):
+        if is_static_token(api_key):
             return None
 
         # Use the API key as part of the cache key
@@ -59,7 +59,7 @@ class ServiceTokenRateThrottle(SimpleRateThrottle):
             return None  # Allow the request if there's no API key
 
         # Bypass rate limiting for static API token
-        if is_static_api_token(api_key):
+        if is_static_token(api_key):
             return None
 
         # Use the API key as part of the cache key

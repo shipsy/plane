@@ -12,6 +12,9 @@ from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 
 # Module imports
+from plane.utils.issue_list_params import validate_issue_group_by
+
+# Module imports
 
 
 class Cursor:
@@ -774,6 +777,11 @@ class BasePaginator:
             )
         except ValueError:
             raise ParseError(detail="Invalid cursor parameter.")
+
+        # The grouping names come from the request and end up as column
+        # references: only the known names are accepted
+        validate_issue_group_by(group_by_field_name, "group_by")
+        validate_issue_group_by(sub_group_by_field_name, "sub_group_by")
 
         if not paginator:
             if group_by_field_name:
