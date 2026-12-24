@@ -34,7 +34,15 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 print(f"BASE_DIR: {BASE_DIR}")
 load_dotenv(os.path.join(BASE_DIR, "file.env"))
 # Secret Key
-SECRET_KEY = os.environ.get("SECRET_KEY", get_random_secret_key())
+SECRET_KEY = os.environ.get("SECRET_KEY") or get_random_secret_key()
+# Earlier keys, comma-separated, still accepted while SECRET_KEY is rotated:
+# sessions signed with them stay valid and encrypted instance settings still
+# decrypt (run `manage.py rotate_secret_key` to re-encrypt them).
+SECRET_KEY_FALLBACKS = [
+    key.strip()
+    for key in os.environ.get("SECRET_KEY_FALLBACKS", "").split(",")
+    if key.strip()
+]
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = int(os.environ.get("DEBUG", "0"))
@@ -402,7 +410,15 @@ CSRF_FAILURE_VIEW = "plane.authentication.views.common.csrf_failure"
 ADMIN_BASE_URL = os.environ.get("ADMIN_BASE_URL", None)
 SPACE_BASE_URL = os.environ.get("SPACE_BASE_URL", None)
 APP_BASE_URL = os.environ.get("APP_BASE_URL")
+# The static token callers send. While it is rotated, earlier tokens stay
+# accepted in STATIC_API_TOKEN_FALLBACKS (comma-separated) until removed, like
+# SECRET_KEY / SECRET_KEY_FALLBACKS (see plane.utils.service_auth).
 STATIC_API_TOKEN = os.environ.get("STATIC_API_TOKEN")
+STATIC_API_TOKEN_FALLBACKS = [
+    token.strip()
+    for token in os.environ.get("STATIC_API_TOKEN_FALLBACKS", "").split(",")
+    if token.strip()
+]
 # When on, magic sign-in applies only the workspace, hub scope and
 # permissions that the requesting service bound to the code, and ignores
 # the values posted by the browser. Turn on once every service that calls

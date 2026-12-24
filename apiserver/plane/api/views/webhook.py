@@ -1,5 +1,4 @@
 # Django imports
-from django.conf import settings
 from django.db import IntegrityError
 
 # Third party imports
@@ -18,12 +17,13 @@ from plane.db.models.webhook import generate_token
 from .base import BaseAPIView
 from plane.app.permissions import allow_permission, ROLE
 from plane.app.serializers import WebhookSerializer, WebhookLogSerializer
+from plane.utils.service_auth import is_static_token
 
 
 def can_manage_webhooks(request, slug):
     """Static token, the workspace's own service token, or a workspace admin"""
     token = request.auth
-    if settings.STATIC_API_TOKEN and token == settings.STATIC_API_TOKEN:
+    if is_static_token(token):
         return True
     if (
         token
