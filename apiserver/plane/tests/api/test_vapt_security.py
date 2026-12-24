@@ -37,6 +37,13 @@ from plane.utils.url_validator import (
 )
 
 
+INTERNAL_SERVICE_HOST = "ticketing-tool.default.svc.cluster.local"
+INTERNAL_SERVICE_IP = "10.100.161.191"
+INTERNAL_SERVICE_URL = (
+    f"http://{INTERNAL_SERVICE_HOST}:8000/ticketing-tool/org/issue_notification"
+)
+
+
 class OutboundURLValidationTest(SimpleTestCase):
     """Webhook SSRF (VAPT 3.1)"""
 
@@ -97,6 +104,41 @@ class OutboundURLValidationTest(SimpleTestCase):
         serializer = WebhookSerializer(data={"url": "http://169.254.169.254/"})
         self.assertFalse(serializer.is_valid())
         self.assertIn("url", serializer.errors)
+
+    def test_allowed_internal_host_is_exact_match(self):
+        with mock.patch(
+            "plane.utils.url_validator.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", (INTERNAL_SERVICE_IP, 8000))],
+        ):
+            with self.assertRaises(BlockedURLError):
+                validate_outbound_url(INTERNAL_SERVICE_URL)
+            self.assertEqual(
+                validate_outbound_url(
+                    INTERNAL_SERVICE_URL, allowed_hosts={INTERNAL_SERVICE_HOST}
+                ),
+                INTERNAL_SERVICE_HOST,
+            )
+            for host in [
+                "evil." + INTERNAL_SERVICE_HOST,
+                INTERNAL_SERVICE_HOST + ".evil.com",
+                "redis.default.svc.cluster.local",
+            ]:
+                with self.subTest(host=host), self.assertRaises(BlockedURLError):
+                    validate_outbound_url(
+                        f"http://{host}/", allowed_hosts={INTERNAL_SERVICE_HOST}
+                    )
+
+    @override_settings(WEBHOOK_ALLOWED_INTERNAL_HOSTS={INTERNAL_SERVICE_HOST})
+    def test_allowed_internal_host_is_delivered_and_saved(self):
+        with mock.patch(
+            "plane.utils.url_validator.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", (INTERNAL_SERVICE_IP, 8000))],
+        ), mock.patch("plane.bgtasks.webhook_task.requests.post") as post:
+            post_webhook(INTERNAL_SERVICE_URL, {}, {})
+            post.assert_called_once()
+            serializer = WebhookSerializer(data={"url": INTERNAL_SERVICE_URL})
+            serializer.is_valid()
+            self.assertNotIn("url", serializer.errors)
 
 
 class HTMLSanitizerTest(SimpleTestCase):

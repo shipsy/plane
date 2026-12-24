@@ -30,7 +30,7 @@ def is_blocked_ip(value):
     return not ip.is_global or ip.is_multicast
 
 
-def validate_outbound_url(url, blocked_domains=()):
+def validate_outbound_url(url, blocked_domains=(), allowed_hosts=()):
     """
     Validate a user supplied URL before the server makes a request to it.
     Resolves the hostname and rejects it if any resolved address is blocked.
@@ -52,6 +52,9 @@ def validate_outbound_url(url, blocked_domains=()):
         for domain in blocked_domains
     ):
         raise BlockedURLError("URL domain or its subdomain is not allowed.")
+
+    if hostname in allowed_hosts:
+        return hostname
 
     try:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)

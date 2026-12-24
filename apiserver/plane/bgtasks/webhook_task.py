@@ -92,7 +92,9 @@ def post_webhook(url, headers, payload):
     redirects are not followed, so deliveries cannot reach internal hosts.
     """
     try:
-        validate_outbound_url(url)
+        validate_outbound_url(
+            url, allowed_hosts=settings.WEBHOOK_ALLOWED_INTERNAL_HOSTS
+        )
     except HostResolutionError as e:
         # A DNS failure may be temporary: retry like any network error
         raise requests.ConnectionError(str(e)) from e
