@@ -419,12 +419,12 @@ STATIC_API_TOKEN_FALLBACKS = [
     for token in os.environ.get("STATIC_API_TOKEN_FALLBACKS", "").split(",")
     if token.strip()
 ]
-# Exact hostnames webhooks may target although they resolve to private IPs
-WEBHOOK_ALLOWED_INTERNAL_HOSTS = {
-    host.strip().rstrip(".").lower()
-    for host in os.environ.get("WEBHOOK_ALLOWED_INTERNAL_HOSTS", "").split(",")
-    if host.strip()
-}
+# URL prefixes (scheme://host:port/path/) webhooks may target on private IPs
+WEBHOOK_ALLOWED_INTERNAL_URLS = [
+    url.strip()
+    for url in os.environ.get("WEBHOOK_ALLOWED_INTERNAL_URLS", "").split(",")
+    if url.strip()
+]
 # When on, magic sign-in applies only the workspace, hub scope and
 # permissions that the requesting service bound to the code, and ignores
 # the values posted by the browser. Turn on once every service that calls

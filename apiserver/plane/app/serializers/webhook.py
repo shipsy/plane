@@ -26,7 +26,7 @@ class WebhookSerializer(DynamicBaseSerializer):
             validate_outbound_url(
                 url,
                 blocked_domains=disallowed_domains,
-                allowed_hosts=settings.WEBHOOK_ALLOWED_INTERNAL_HOSTS,
+                allowed_urls=settings.WEBHOOK_ALLOWED_INTERNAL_URLS,
             )
         except BlockedURLError as e:
             raise serializers.ValidationError(str(e))
