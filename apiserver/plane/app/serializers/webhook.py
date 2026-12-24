@@ -1,3 +1,6 @@
+# Django imports
+from django.conf import settings
+
 # Third party imports
 from rest_framework import serializers
 
@@ -20,7 +23,11 @@ class WebhookSerializer(DynamicBaseSerializer):
             disallowed_domains.append(request.get_host().split(":")[0])
 
         try:
-            validate_outbound_url(url, blocked_domains=disallowed_domains)
+            validate_outbound_url(
+                url,
+                blocked_domains=disallowed_domains,
+                allowed_internal=settings.WEBHOOK_ALLOWED_INTERNAL_HOSTS,
+            )
         except BlockedURLError as e:
             raise serializers.ValidationError(str(e))
         return url

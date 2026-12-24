@@ -419,6 +419,17 @@ STATIC_API_TOKEN_FALLBACKS = [
     for token in os.environ.get("STATIC_API_TOKEN_FALLBACKS", "").split(",")
     if token.strip()
 ]
+# Webhook destinations, comma-separated "host:port", that may resolve to a
+# private address, such as a service inside the cluster. Every other webhook
+# must resolve to a public address. Loopback, link-local (cloud metadata)
+# and multicast addresses stay blocked for these too.
+WEBHOOK_ALLOWED_INTERNAL_HOSTS = [
+    entry.strip()
+    for entry in os.environ.get(
+        "WEBHOOK_ALLOWED_INTERNAL_HOSTS", ""
+    ).split(",")
+    if entry.strip()
+]
 # When on, magic sign-in applies only the workspace, hub scope and
 # permissions that the requesting service bound to the code, and ignores
 # the values posted by the browser. Turn on once every service that calls

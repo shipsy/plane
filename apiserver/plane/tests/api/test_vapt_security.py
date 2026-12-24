@@ -99,6 +99,101 @@ class OutboundURLValidationTest(SimpleTestCase):
         self.assertIn("url", serializer.errors)
 
 
+class WebhookInternalAllowlistTest(SimpleTestCase):
+    """In-cluster webhook hosts listed in WEBHOOK_ALLOWED_INTERNAL_HOSTS"""
+
+    HOST = "ticketing-tool.default.svc.cluster.local"
+    URL = f"http://{HOST}:8000/ticketing-tool/org/issue_notification"
+    ALLOWED = (f"{HOST}:8000",)
+
+    def resolve_to(self, ip):
+        return mock.patch(
+            "plane.utils.url_validator.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", (ip, 8000))],
+        )
+
+    def test_allowlisted_host_and_port_may_be_private(self):
+        with self.resolve_to("10.100.161.191"):
+            self.assertEqual(
+                validate_outbound_url(self.URL, allowed_internal=self.ALLOWED),
+                self.HOST,
+            )
+
+    def test_without_an_entry_the_host_stays_blocked(self):
+        with self.resolve_to("10.100.161.191"), self.assertRaises(
+            BlockedURLError
+        ):
+            validate_outbound_url(self.URL)
+
+    def test_other_ports_and_hosts_stay_blocked(self):
+        for url in [
+            f"http://{self.HOST}/x",
+            f"http://{self.HOST}:8001/x",
+            "http://other.default.svc.cluster.local:8000/x",
+            "http://10.100.161.191:8000/x",
+        ]:
+            with self.subTest(url=url), self.resolve_to(
+                "10.100.161.191"
+            ), self.assertRaises(BlockedURLError):
+                validate_outbound_url(url, allowed_internal=self.ALLOWED)
+
+    def test_an_entry_needs_a_port(self):
+        with self.resolve_to("10.100.161.191"), self.assertRaises(
+            BlockedURLError
+        ):
+            validate_outbound_url(self.URL, allowed_internal=[self.HOST])
+
+    def test_entries_ignore_case_spaces_and_trailing_dot(self):
+        with self.resolve_to("10.100.161.191"):
+            validate_outbound_url(
+                f"http://{self.HOST.upper()}.:8000/x",
+                allowed_internal=[f" {self.HOST.upper()}.:8000 "],
+            )
+
+    def test_allowlisted_host_never_reaches_loopback_or_metadata(self):
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "::ffff:169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+        ]:
+            with self.subTest(ip=ip), self.resolve_to(ip), self.assertRaises(
+                BlockedURLError
+            ):
+                validate_outbound_url(self.URL, allowed_internal=self.ALLOWED)
+
+    def test_localhost_cannot_be_allowlisted(self):
+        with self.assertRaises(BlockedURLError):
+            validate_outbound_url(
+                "http://localhost:8000/", allowed_internal=["localhost:8000"]
+            )
+
+    @override_settings(WEBHOOK_ALLOWED_INTERNAL_HOSTS=ALLOWED)
+    def test_delivery_uses_the_setting_without_redirects(self):
+        with self.resolve_to("10.100.161.191"), mock.patch(
+            "plane.bgtasks.webhook_task.requests.post"
+        ) as post:
+            post_webhook(self.URL, {}, {})
+            post.assert_called_once()
+            self.assertFalse(post.call_args.kwargs["allow_redirects"])
+
+    @override_settings(WEBHOOK_ALLOWED_INTERNAL_HOSTS=ALLOWED)
+    def test_saving_uses_the_setting(self):
+        with self.resolve_to("10.100.161.191"):
+            serializer = WebhookSerializer(data={"url": self.URL})
+            serializer.is_valid()
+            self.assertNotIn("url", serializer.errors)
+
+    def test_saving_without_the_setting_is_rejected(self):
+        with self.resolve_to("10.100.161.191"):
+            serializer = WebhookSerializer(data={"url": self.URL})
+            self.assertFalse(serializer.is_valid())
+            self.assertIn("url", serializer.errors)
+
+
 class HTMLSanitizerTest(SimpleTestCase):
     """Stored XSS (VAPT 3.7)"""
 
