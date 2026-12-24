@@ -47,6 +47,7 @@ from plane.utils.exception_logger import log_exception
 from plane.utils.url_validator import (
     BlockedURLError,
     HostResolutionError,
+    is_allowed_internal_url,
     validate_outbound_url,
 )
 
@@ -92,7 +93,9 @@ def post_webhook(url, headers, payload):
     redirects are not followed, so deliveries cannot reach internal hosts.
     """
     try:
-        validate_outbound_url(url)
+        validate_outbound_url(
+            url, allowed_urls=settings.WEBHOOK_ALLOWED_INTERNAL_URLS
+        )
     except HostResolutionError as e:
         # A DNS failure may be temporary: retry like any network error
         raise requests.ConnectionError(str(e)) from e
@@ -103,6 +106,14 @@ def post_webhook(url, headers, payload):
         timeout=30,
         allow_redirects=False,
     )
+
+
+def response_log_fields(url, response):
+    # An internal service's reply is not shown to the workspace
+    allowed = settings.WEBHOOK_ALLOWED_INTERNAL_URLS
+    if is_allowed_internal_url(url, allowed):
+        return "", ""
+    return str(response.headers), str(response.text)
 
 
 def deactivate_blocked_webhook(webhook, event, action, headers, payload, retries):
@@ -174,6 +185,9 @@ def webhook_task(self, webhook, slug, event, event_data, action, current_site):
 
         # Send the webhook event
         response = post_webhook(webhook.url, headers, payload)
+        response_headers, response_body = response_log_fields(
+            webhook.url, response
+        )
 
         # Log the webhook request
         WebhookLog.objects.create(
@@ -184,8 +198,8 @@ def webhook_task(self, webhook, slug, event, event_data, action, current_site):
             request_headers=str(headers),
             request_body=str(payload),
             response_status=str(response.status_code),
-            response_headers=str(response.headers),
-            response_body=str(response.text),
+            response_headers=response_headers,
+            response_body=response_body,
             retry_count=str(self.request.retries),
         )
 
@@ -358,6 +372,9 @@ def webhook_send_task(
 
         # Send the webhook event
         response = post_webhook(webhook.url, headers, payload)
+        response_headers, response_body = response_log_fields(
+            webhook.url, response
+        )
 
         # Log the webhook request
         WebhookLog.objects.create(
@@ -368,8 +385,8 @@ def webhook_send_task(
             request_headers=str(headers),
             request_body=str(payload),
             response_status=str(response.status_code),
-            response_headers=str(response.headers),
-            response_body=str(response.text),
+            response_headers=response_headers,
+            response_body=response_body,
             retry_count=str(self.request.retries),
         )
 

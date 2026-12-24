@@ -16,21 +16,48 @@ class HostResolutionError(BlockedURLError):
 NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
 
 
-def is_blocked_ip(value):
+def is_blocked_ip(value, allow_private=False):
     """
     Block every address that is not publicly routable: private, loopback,
     link-local (incl. cloud metadata 169.254.169.254), shared, reserved,
     unspecified and multicast ranges. IPv4-mapped IPv6 is checked as IPv4.
+    With allow_private, only loopback, link-local, multicast, unspecified
+    and reserved addresses are blocked.
     """
     ip = ipaddress.ip_address(value)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     elif ip.version == 6 and ip in NAT64_NETWORK:
         ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if allow_private:
+        return (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        )
     return not ip.is_global or ip.is_multicast
 
 
-def validate_outbound_url(url, blocked_domains=()):
+def is_allowed_internal_url(url, allowed_urls):
+    """True if url has an allowed prefix's scheme, host, port and path."""
+    parsed = urlparse(url)
+    if ".." in parsed.path.split("/"):
+        return False
+    for allowed in allowed_urls:
+        prefix = urlparse(allowed)
+        if (
+            parsed.scheme == prefix.scheme
+            and parsed.hostname == prefix.hostname
+            and parsed.port == prefix.port
+            and parsed.path.startswith(prefix.path)
+        ):
+            return True
+    return False
+
+
+def validate_outbound_url(url, blocked_domains=(), allowed_urls=()):
     """
     Validate a user supplied URL before the server makes a request to it.
     Resolves the hostname and rejects it if any resolved address is blocked.
@@ -62,8 +89,9 @@ def validate_outbound_url(url, blocked_domains=()):
     if not addresses:
         raise BlockedURLError("No IP addresses found for the hostname.")
 
+    allow_private = is_allowed_internal_url(url, allowed_urls)
     for address in addresses:
-        if is_blocked_ip(address[4][0]):
+        if is_blocked_ip(address[4][0], allow_private=allow_private):
             raise BlockedURLError("URL resolves to a blocked IP address.")
 
     return hostname

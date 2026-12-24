@@ -15,7 +15,11 @@ from plane.api.serializers import StateSerializer as V1StateSerializer
 from plane.app.serializers import WebhookSerializer
 import requests
 
-from plane.bgtasks.webhook_task import deactivate_blocked_webhook, post_webhook
+from plane.bgtasks.webhook_task import (
+    deactivate_blocked_webhook,
+    post_webhook,
+    response_log_fields,
+)
 from plane.db.models import (
     IssueComment,
     Project,
@@ -35,6 +39,12 @@ from plane.utils.url_validator import (
     is_blocked_ip,
     validate_outbound_url,
 )
+
+
+INTERNAL_SERVICE_HOST = "ticketing-tool.default.svc.cluster.local"
+INTERNAL_SERVICE_IP = "10.100.161.191"
+INTERNAL_SERVICE_PREFIX = f"http://{INTERNAL_SERVICE_HOST}:8000/ticketing-tool/"
+INTERNAL_SERVICE_URL = f"{INTERNAL_SERVICE_PREFIX}org/issue_notification"
 
 
 class OutboundURLValidationTest(SimpleTestCase):
@@ -97,6 +107,62 @@ class OutboundURLValidationTest(SimpleTestCase):
         serializer = WebhookSerializer(data={"url": "http://169.254.169.254/"})
         self.assertFalse(serializer.is_valid())
         self.assertIn("url", serializer.errors)
+
+    def test_allowed_internal_url_matches_scheme_host_port_and_path(self):
+        allowed = [INTERNAL_SERVICE_PREFIX]
+        with mock.patch(
+            "plane.utils.url_validator.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", (INTERNAL_SERVICE_IP, 8000))],
+        ):
+            with self.assertRaises(BlockedURLError):
+                validate_outbound_url(INTERNAL_SERVICE_URL)
+            self.assertEqual(
+                validate_outbound_url(INTERNAL_SERVICE_URL, allowed_urls=allowed),
+                INTERNAL_SERVICE_HOST,
+            )
+            for url in [
+                f"http://{INTERNAL_SERVICE_HOST}:9090/metrics",
+                f"http://{INTERNAL_SERVICE_HOST}:8000/health",
+                f"http://{INTERNAL_SERVICE_HOST}:8000/ticketing-tool/../health",
+                f"https://{INTERNAL_SERVICE_HOST}:8000/ticketing-tool/x",
+                f"http://evil.{INTERNAL_SERVICE_HOST}:8000/ticketing-tool/x",
+                "http://redis.default.svc.cluster.local:8000/ticketing-tool/x",
+            ]:
+                with self.subTest(url=url), self.assertRaises(BlockedURLError):
+                    validate_outbound_url(url, allowed_urls=allowed)
+
+    def test_allowed_internal_url_still_blocks_loopback_and_metadata(self):
+        for ip in ["127.0.0.1", "169.254.169.254", "0.0.0.0", "::1"]:
+            with self.subTest(ip=ip), mock.patch(
+                "plane.utils.url_validator.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", (ip, 8000))],
+            ), self.assertRaises(BlockedURLError):
+                validate_outbound_url(
+                    INTERNAL_SERVICE_URL, allowed_urls=[INTERNAL_SERVICE_PREFIX]
+                )
+
+    @override_settings(WEBHOOK_ALLOWED_INTERNAL_URLS=[INTERNAL_SERVICE_PREFIX])
+    def test_allowed_internal_url_is_delivered_and_saved(self):
+        with mock.patch(
+            "plane.utils.url_validator.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", (INTERNAL_SERVICE_IP, 8000))],
+        ), mock.patch("plane.bgtasks.webhook_task.requests.post") as post:
+            post_webhook(INTERNAL_SERVICE_URL, {}, {})
+            post.assert_called_once()
+            serializer = WebhookSerializer(data={"url": INTERNAL_SERVICE_URL})
+            serializer.is_valid()
+            self.assertNotIn("url", serializer.errors)
+
+    @override_settings(WEBHOOK_ALLOWED_INTERNAL_URLS=[INTERNAL_SERVICE_PREFIX])
+    def test_internal_reply_is_not_logged(self):
+        response = mock.Mock(headers={"server": "uvicorn"}, text="trace")
+        self.assertEqual(
+            response_log_fields(INTERNAL_SERVICE_URL, response), ("", "")
+        )
+        self.assertEqual(
+            response_log_fields("https://hooks.example.com/x", response),
+            ("{'server': 'uvicorn'}", "trace"),
+        )
 
 
 class HTMLSanitizerTest(SimpleTestCase):
