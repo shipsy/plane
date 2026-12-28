@@ -54,6 +54,13 @@ const sentryConfig = {
   // Hides source maps from generated client bundles
   hideSourceMaps: true,
 
+  // hideSourceMaps only removes the link to the maps, the files would still be public.
+  // So build them only when they can be uploaded to Sentry, and delete them after the upload.
+  sourcemaps: {
+    disable: !process.env.SENTRY_AUTH_TOKEN,
+    deleteSourcemapsAfterUpload: true,
+  },
+
   // Automatically tree-shake Sentry logger statements to reduce bundle size
   disableLogger: true,
 
