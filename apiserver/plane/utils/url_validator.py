@@ -1,6 +1,5 @@
 # Python imports
 import ipaddress
-import logging
 import socket
 from urllib.parse import urlparse
 
@@ -47,24 +46,6 @@ def is_blocked_ip(value, allow_private=False):
         ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     elif ip.version == 6 and any(ip in net for net in BLOCKED_IPV6_NETWORKS):
         return True
-    if allow_private:
-        return (
-            ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_unspecified
-            or ip.is_reserved
-        )
-    return not ip.is_global or ip.is_multicast
-
-
-def is_blocked_ip_before_ipv6_fix(value, allow_private=False):
-    """is_blocked_ip without BLOCKED_IPV6_NETWORKS"""
-    ip = ipaddress.ip_address(value)
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    elif ip.version == 6 and ip in NAT64_NETWORK:
-        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     if allow_private:
         return (
             ip.is_loopback
@@ -127,14 +108,7 @@ def validate_outbound_url(url, blocked_domains=(), allowed_urls=()):
 
     allow_private = is_allowed_internal_url(url, allowed_urls)
     for address in addresses:
-        ip = address[4][0]
-        if is_blocked_ip_before_ipv6_fix(ip, allow_private=allow_private):
+        if is_blocked_ip(address[4][0], allow_private=allow_private):
             raise BlockedURLError("URL resolves to a blocked IP address.")
-        if is_blocked_ip(ip, allow_private=allow_private):
-            # Log-only until Mon 4 Jan 2027. To enforce, raise here instead.
-            # Error level: production drops anything lower from this logger
-            logging.getLogger("plane").error(
-                "SSRF_IPV6_CHECK host=%s address=%s", hostname, ip
-            )
 
     return hostname

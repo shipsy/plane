@@ -103,6 +103,9 @@ class OutboundURLValidationTest(SimpleTestCase):
             "2001:0:4136:e378:8000:63bf:3fff:fdd2",
             "ff02::1",
             "100::1",
+            "::ffff:0:a9fe:a9fe",
+            "fec0::1",
+            "::7f00:1",
             "::1",
             "fd00::1",
             "fe80::1",
@@ -117,37 +120,12 @@ class OutboundURLValidationTest(SimpleTestCase):
             ), self.assertRaisesMessage(BlockedURLError, "blocked IP address"):
                 validate_outbound_url("https://hooks.example.com/x")
 
-    def test_new_ipv6_ranges_are_only_logged(self):
-        # Log-only until Mon 4 Jan 2027, revert this commit to enforce
-        for ip, allowed in [
-            ("::ffff:0:a9fe:a9fe", []),
-            ("fec0::1", []),
-            ("::7f00:1", []),
-            ("2002:a9fe:a9fe::", [INTERNAL_SERVICE_PREFIX]),
-            ("2001:0:4136:e378:8000:63bf:3fff:fdd2", [INTERNAL_SERVICE_PREFIX]),
-            ("fd00:ec2::254", [INTERNAL_SERVICE_PREFIX]),
-        ]:
-            with self.subTest(ip=ip), mock.patch(
-                "plane.utils.url_validator.socket.getaddrinfo",
-                return_value=[(10, 1, 6, "", (ip, 8000))],
-            ), self.assertLogs("plane", "ERROR") as logs:
-                self.assertEqual(
-                    validate_outbound_url(
-                        f"{INTERNAL_SERVICE_URL}?token=secret", allowed_urls=allowed
-                    ),
-                    INTERNAL_SERVICE_HOST,
-                )
-                self.assertEqual(
-                    [record.getMessage() for record in logs.records],
-                    [f"SSRF_IPV6_CHECK host={INTERNAL_SERVICE_HOST} address={ip}"],
-                )
-
     def test_host_resolving_to_public_address_is_allowed(self):
         for ip in ["8.8.8.8", "2606:4700::1111", "2001:4860:4860::8888"]:
             with self.subTest(ip=ip), mock.patch(
                 "plane.utils.url_validator.socket.getaddrinfo",
                 return_value=[(10, 1, 6, "", (ip, 443))],
-            ), self.assertNoLogs("plane"):
+            ):
                 self.assertEqual(
                     validate_outbound_url("https://hooks.example.com/x"),
                     "hooks.example.com",
@@ -217,11 +195,19 @@ class OutboundURLValidationTest(SimpleTestCase):
                     validate_outbound_url(url, allowed_urls=allowed)
 
     def test_allowed_internal_url_still_blocks_loopback_and_metadata(self):
-        for ip in ["127.0.0.1", "169.254.169.254", "0.0.0.0", "::1"]:
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "::1",
+            "2002:a9fe:a9fe::",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "fd00:ec2::254",
+        ]:
             with self.subTest(ip=ip), mock.patch(
                 "plane.utils.url_validator.socket.getaddrinfo",
                 return_value=[(2, 1, 6, "", (ip, 8000))],
-            ), self.assertRaises(BlockedURLError):
+            ), self.assertRaisesMessage(BlockedURLError, "blocked IP address"):
                 validate_outbound_url(
                     INTERNAL_SERVICE_URL, allowed_urls=[INTERNAL_SERVICE_PREFIX]
                 )
