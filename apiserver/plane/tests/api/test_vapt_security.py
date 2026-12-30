@@ -94,6 +94,91 @@ class OutboundURLValidationTest(SimpleTestCase):
             validate_outbound_url("http://[64:ff9b::a9fe:a9fe]/latest/meta-data/")
         self.assertFalse(is_blocked_ip("64:ff9b::808:808"))
 
+    def test_host_resolving_to_non_public_address_is_blocked(self):
+        for ip in [
+            "::",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::a9fe:a9fe",
+            "2002:a9fe:a9fe::",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "ff02::1",
+            "100::1",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+        ]:
+            with self.subTest(ip=ip), mock.patch(
+                "plane.utils.url_validator.socket.getaddrinfo",
+                return_value=[(10, 1, 6, "", (ip, 443))],
+            ), self.assertRaisesMessage(BlockedURLError, "blocked IP address"):
+                validate_outbound_url("https://hooks.example.com/x")
+
+    def test_new_ipv6_ranges_are_only_logged(self):
+        # Log-only until Mon 4 Jan 2027, revert this commit to enforce
+        for ip, allowed in [
+            ("::ffff:0:a9fe:a9fe", []),
+            ("fec0::1", []),
+            ("::7f00:1", []),
+            ("2002:a9fe:a9fe::", [INTERNAL_SERVICE_PREFIX]),
+            ("2001:0:4136:e378:8000:63bf:3fff:fdd2", [INTERNAL_SERVICE_PREFIX]),
+            ("fd00:ec2::254", [INTERNAL_SERVICE_PREFIX]),
+        ]:
+            with self.subTest(ip=ip), mock.patch(
+                "plane.utils.url_validator.socket.getaddrinfo",
+                return_value=[(10, 1, 6, "", (ip, 8000))],
+            ), self.assertLogs("plane", "ERROR") as logs:
+                self.assertEqual(
+                    validate_outbound_url(
+                        f"{INTERNAL_SERVICE_URL}?token=secret", allowed_urls=allowed
+                    ),
+                    INTERNAL_SERVICE_HOST,
+                )
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    [f"SSRF_IPV6_CHECK host={INTERNAL_SERVICE_HOST} address={ip}"],
+                )
+
+    def test_host_resolving_to_public_address_is_allowed(self):
+        for ip in ["8.8.8.8", "2606:4700::1111", "2001:4860:4860::8888"]:
+            with self.subTest(ip=ip), mock.patch(
+                "plane.utils.url_validator.socket.getaddrinfo",
+                return_value=[(10, 1, 6, "", (ip, 443))],
+            ), self.assertNoLogs("plane"):
+                self.assertEqual(
+                    validate_outbound_url("https://hooks.example.com/x"),
+                    "hooks.example.com",
+                )
+
+    def test_allow_private_checks_the_embedded_ipv4_address(self):
+        for prefix in ["::ffff:", "64:ff9b::"]:
+            for ip in ["127.0.0.1", "169.254.169.254"]:
+                with self.subTest(ip=prefix + ip):
+                    self.assertTrue(is_blocked_ip(prefix + ip, allow_private=True))
+            with self.subTest(ip=prefix + INTERNAL_SERVICE_IP):
+                self.assertTrue(is_blocked_ip(prefix + INTERNAL_SERVICE_IP))
+                self.assertFalse(
+                    is_blocked_ip(prefix + INTERNAL_SERVICE_IP, allow_private=True)
+                )
+
+    def test_allow_private_still_blocks_special_ipv6_addresses(self):
+        for ip in [
+            "2002:a9fe:a9fe::",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "fec0::1",
+            "fd00:ec2::254",
+            "::ffff:0:a00:1",
+            "::7f00:1",
+        ]:
+            with self.subTest(ip=ip):
+                self.assertTrue(is_blocked_ip(ip, allow_private=True))
+        for ip in ["10.0.0.1", "fd00::1", "::ffff:10.0.0.1", "64:ff9b::a00:1"]:
+            with self.subTest(ip=ip):
+                self.assertFalse(is_blocked_ip(ip, allow_private=True))
+
     def test_dns_failure_is_retried_not_blocked(self):
         with mock.patch(
             "plane.utils.url_validator.socket.getaddrinfo",
