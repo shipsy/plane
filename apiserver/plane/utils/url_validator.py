@@ -1,5 +1,6 @@
 # Python imports
 import ipaddress
+import logging
 import socket
 from urllib.parse import urlparse
 
@@ -15,15 +16,50 @@ class HostResolutionError(BlockedURLError):
 # NAT64 well-known prefix: the last 32 bits are an IPv4 address
 NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
 
+# IPv6 ranges that are never a webhook destination, not even an allowed internal one
+BLOCKED_IPV6_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in (
+        "::/96",  # IPv4-compatible
+        "::ffff:0:0:0/96",  # IPv4-translated (RFC 6145)
+        "64:ff9b:1::/48",  # local NAT64
+        "2002::/16",  # 6to4
+        "2001::/32",  # Teredo
+        "fec0::/10",  # site-local
+        "100::/64",  # discard
+        "fd00:ec2::254/128",  # AWS metadata
+    )
+)
+
 
 def is_blocked_ip(value, allow_private=False):
     """
     Block every address that is not publicly routable: private, loopback,
     link-local (incl. cloud metadata 169.254.169.254), shared, reserved,
     unspecified and multicast ranges. IPv4-mapped IPv6 is checked as IPv4.
-    With allow_private, only loopback, link-local, multicast, unspecified
-    and reserved addresses are blocked.
+    With allow_private, only loopback, link-local, multicast, unspecified,
+    reserved and BLOCKED_IPV6_NETWORKS addresses are blocked.
     """
+    ip = ipaddress.ip_address(value)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    elif ip.version == 6 and ip in NAT64_NETWORK:
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    elif ip.version == 6 and any(ip in net for net in BLOCKED_IPV6_NETWORKS):
+        return True
+    if allow_private:
+        return (
+            ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        )
+    return not ip.is_global or ip.is_multicast
+
+
+def is_blocked_ip_before_ipv6_fix(value, allow_private=False):
+    """is_blocked_ip without BLOCKED_IPV6_NETWORKS"""
     ip = ipaddress.ip_address(value)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
@@ -91,7 +127,14 @@ def validate_outbound_url(url, blocked_domains=(), allowed_urls=()):
 
     allow_private = is_allowed_internal_url(url, allowed_urls)
     for address in addresses:
-        if is_blocked_ip(address[4][0], allow_private=allow_private):
+        ip = address[4][0]
+        if is_blocked_ip_before_ipv6_fix(ip, allow_private=allow_private):
             raise BlockedURLError("URL resolves to a blocked IP address.")
+        if is_blocked_ip(ip, allow_private=allow_private):
+            # Log-only until Mon 4 Jan 2027. To enforce, raise here instead.
+            # Error level: production drops anything lower from this logger
+            logging.getLogger("plane").error(
+                "SSRF_IPV6_CHECK host=%s address=%s", hostname, ip
+            )
 
     return hostname
